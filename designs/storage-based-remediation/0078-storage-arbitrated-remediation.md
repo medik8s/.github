@@ -1,5 +1,5 @@
 ---
-id: "0000"
+id: "0078"
 title: "Storage-Arbitrated Remediation for OpenShift Virtualization"
 projects:
   - storage-based-remediation
