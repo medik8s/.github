@@ -1,0 +1,15 @@
+{
+  "name": "medik8s",
+  "owner": {
+    "name": "medik8s",
+    "url": "https://github.com/medik8s"
+  },
+  "description": "Reusable Claude Code plugins maintained by the medik8s community.",
+  "plugins": [
+    {
+      "name": "openshift-architecture-visuals",
+      "source": "./plugins/openshift-architecture-visuals",
+      "description": "Turn OpenShift, medik8s and KubeVirt source code into source-verified interactive and static HTML architecture documentation."
+    }
+  ]
+}
