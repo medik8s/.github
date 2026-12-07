@@ -19,6 +19,7 @@ If there's no issue yet, please open one describing the problem.
 - Any change to features, or new features require updated tests or new tests created.
   See: https://github.com/openshift/rhwa-system-tests/blob/main/docs/TESTCASES/AGENTS.md
 - Can't run E2E yet? Prefix the title with [WIP] and remove it once the job passes.
+- [Highly suggested extension to discover tests](https://github.com/kaovilai/github-bot-command-palette/tree/main)
 -->
 
 #### Design document changes
