@@ -243,6 +243,59 @@ make dev-olm-undeploy
 - Use `Expect()` matchers (Gomega style)
 - Test failure paths, not just the happy path
 
+### Writing Integration and E2E Test Cases
+
+For integration and E2E work, follow the structured test-case approach of
+[`rhwa-system-tests`](https://github.com/openshift/rhwa-system-tests/blob/main/docs/TESTCASES/AGENTS.md).
+Its conventions — summarized below — adapt well to medik8s operators; read the full
+guide when adding a new test case, and use its review checklist before requesting review.
+
+**Document the test case alongside the spec.** A test case is two artifacts in the
+same PR: the Ginkgo spec *and* a short markdown document (linked from the test suite
+README) recording scope, environment, preconditions, steps, and pass criteria, so
+reviewers don't have to reverse-engineer intent from code.
+
+- **Scope**: state what the test proves *and* what adjacent behavior it deliberately
+  does not — underspecified scope is the most common review comment.
+- **Steps**: one step per `By("...")` block, matching the document word-for-word and
+  in order.
+- **Pass criteria**: observable and specific ("exactly one `MachineHealthCheck`
+  remediation event within 5 minutes"), not "operator works correctly".
+- **Environment**: list every environment variable the spec reads, with its default
+  and behavior when unset. Prefer `Skip` with an actionable message over failing.
+- **Destructive tests** (node reboot, power-off, fencing): declare them up front and
+  label them so they can be excluded from default CI runs.
+
+**Spec quality rules** — these are the difference between a stable suite and a flaky one:
+
+- Wait with `Eventually`/`Consistently` and explicit timeouts — never `time.Sleep`.
+- Preconditions must delete stale resources *and wait for full removal* before
+  creating new ones; leftover state is the main source of flakes.
+- Cleanup must be idempotent: tolerate `IsNotFound`, log instead of fail, and run
+  even after a mid-test failure.
+- Gate specs exercising unfixed bugs behind an environment variable with a `Skip`
+  message.
+- Use label constants rather than string literals, so CI can select specs.
+
+### Discovering and Running CI Tests on a PR
+
+Pre-submit E2E jobs are triggered by commenting on the PR:
+
+```
+/test <job-name>
+```
+
+for example `/test 4.15-openshift-e2e`. To find out which jobs are available:
+
+- Browse the PR's **Checks** section — every presubmit job listed there can be
+  triggered with `/test <job-name>`.
+- Install the [GitHub Bot Command
+  Palette](https://github.com/kaovilai/github-bot-command-palette) browser
+  extension (Chrome, load unpacked). It adds a searchable **Test** picker to PR
+  pages that lists the available jobs and fires `/test` (or `/override`) commands
+  with one click, plus buttons for the common Prow commands (`/lgtm`, `/approve`,
+  `/hold`, `/retest`, `/cherry-pick`).
+
 ## Commit Guidelines
 
 ### Developer Certificate of Origin (DCO)
@@ -316,6 +369,10 @@ We use [Prow](https://docs.prow.k8s.io/) to manage CI and merging. You might see
 - `/hold` — Blocks the PR from merging. Use `/hold cancel` or `/unhold` to remove.
 - `/retest` — Re-runs failed CI jobs.
 - `/cherry-pick <branch>` — Creates a backport PR to the specified branch.
+
+See also [Discovering and Running CI Tests on a PR](#discovering-and-running-ci-tests-on-a-pr)
+for how to list and trigger `/test` jobs, including a browser extension that adds
+one-click buttons for these commands.
 
 > **Note**: Self-approval is not allowed — PRs require `/lgtm` and `/approve` from two different OWNERS members.
 
