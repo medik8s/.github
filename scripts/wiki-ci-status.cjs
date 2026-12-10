@@ -748,7 +748,19 @@ function allJobsCategory(job) {
 }
 
 /**
- * Home only lists explicit *-daily-* periodics (not every job with a daily cron).
+ * Candidate jobs (e.g. `*-candidate-daily-*`) are tracked on a dedicated page.
+ * @param {DiscoveredJob} job
+ * @returns {boolean}
+ */
+function isCandidateJob(job) {
+  const haystack = `${job.name} ${job.target || ""}`;
+
+  return /\bcandidate\b/i.test(haystack);
+}
+
+/**
+ * Home only lists explicit *-daily-* periodics (not every job with a daily cron),
+ * excluding candidate jobs.
  * @param {DiscoveredJob} job
  * @returns {boolean}
  */
@@ -757,9 +769,34 @@ function isHomeDailyJob(job) {
     return false;
   }
 
+  if (isCandidateJob(job)) {
+    return false;
+  }
+
   const haystack = `${job.name} ${job.target || ""}`;
 
   return /\bdaily\b/i.test(haystack);
+}
+
+/**
+ * @param {DiscoveredJob} job
+ * @returns {boolean}
+ */
+function isWeeklyJob(job) {
+  return (
+    job.type === "periodic" &&
+    job.scheduleClass === "weekly" &&
+    !isCandidateJob(job)
+  );
+}
+
+/**
+ * Candidate periodics (daily or otherwise) for the Candidates wiki page.
+ * @param {DiscoveredJob} job
+ * @returns {boolean}
+ */
+function isCandidatesPageJob(job) {
+  return job.type === "periodic" && isCandidateJob(job);
 }
 
 /**
@@ -772,7 +809,7 @@ function renderDailySection(jobs) {
   const parts = [
     "# Current CI Status",
     "",
-    "Only explicit `*-daily-*` periodics from `openshift/release`, grouped by **version → variant**. Default table is Operators; WAO and Interop are always separate. Updated automatically.",
+    "Only explicit `*-daily-*` periodics from `openshift/release` (excluding `*-candidate-*`), grouped by **version → variant**. Default table is Operators; WAO and Interop are always separate. Updated automatically.",
     "",
   ];
 
@@ -792,21 +829,49 @@ function renderDailySection(jobs) {
  * @returns {string}
  */
 function renderWeeklyPage(jobs) {
-  const grouped = groupByVersionVariant(
-    jobs,
-    (job) => job.type === "periodic" && job.scheduleClass === "weekly",
-  );
+  const grouped = groupByVersionVariant(jobs, isWeeklyJob);
   /** @type {string[]} */
   const parts = [
     "<!-- AUTO-GENERATED: Do not edit; overwritten by the wiki-ci-status workflow. -->",
     "# Weekly CI Status",
     "",
-    "Weekly periodics from `openshift/release`, grouped by **version → variant**. Default table is Operators; WAO and Interop are always separate. Updated automatically.",
+    "Weekly periodics from `openshift/release` (excluding `*-candidate-*`), grouped by **version → variant**. Default table is Operators; WAO and Interop are always separate. Updated automatically.",
     "",
   ];
 
   if (grouped.size === 0) {
     parts.push("_No weekly periodics found._");
+    parts.push("");
+  } else {
+    parts.push(
+      renderGroupedTables(grouped, {
+        includeCron: true,
+        linkStatus: true,
+      }).trimEnd(),
+    );
+    parts.push("");
+  }
+
+  return parts.join("\n");
+}
+
+/**
+ * @param {DiscoveredJob[]} jobs
+ * @returns {string}
+ */
+function renderCandidatesPage(jobs) {
+  const grouped = groupByVersionVariant(jobs, isCandidatesPageJob);
+  /** @type {string[]} */
+  const parts = [
+    "<!-- AUTO-GENERATED: Do not edit; overwritten by the wiki-ci-status workflow. -->",
+    "# Candidates",
+    "",
+    "Periodics with `candidate` in the name/target (for example `*-candidate-daily-*`). Tracked separately from Home/Weekly for candidate-lane analysis. Grouped by **version → variant**. Updated automatically.",
+    "",
+  ];
+
+  if (grouped.size === 0) {
+    parts.push("_No candidate periodics found._");
     parts.push("");
   } else {
     parts.push(
@@ -1005,6 +1070,7 @@ function updateWiki(wikiDir, jobs, options = {}) {
   const dryRun = Boolean(options.dryRun);
   const homePath = path.join(wikiDir, "Home.md");
   const weeklyPath = path.join(wikiDir, "Weekly-CI-Status.md");
+  const candidatesPath = path.join(wikiDir, "Candidates.md");
   const allJobsPath = path.join(wikiDir, "All-Jobs.md");
 
   const homeExisting = fs.existsSync(homePath)
@@ -1012,12 +1078,14 @@ function updateWiki(wikiDir, jobs, options = {}) {
     : "";
   const homeNext = applyDailyAutoBlock(homeExisting, renderDailySection(jobs));
   const weeklyNext = renderWeeklyPage(jobs);
+  const candidatesNext = renderCandidatesPage(jobs);
   const allJobsNext = renderAllJobsPage(jobs);
 
   /** @type {{path: string, next: string}[]} */
   const targets = [
     { path: homePath, next: homeNext },
     { path: weeklyPath, next: weeklyNext },
+    { path: candidatesPath, next: candidatesNext },
     { path: allJobsPath, next: allJobsNext },
   ];
 
@@ -1126,7 +1194,10 @@ module.exports = {
   BADGE_BASE,
   jobStatusBadge,
   classifyCron,
+  isCandidateJob,
   isHomeDailyJob,
+  isWeeklyJob,
+  isCandidatesPageJob,
   allJobsCategory,
   versionFromVariant,
   variantDisplayName,
@@ -1138,6 +1209,7 @@ module.exports = {
   loadAllJobs,
   renderDailySection,
   renderWeeklyPage,
+  renderCandidatesPage,
   renderAllJobsPage,
   applyDailyAutoBlock,
   updateWiki,

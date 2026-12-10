@@ -12,6 +12,7 @@ const {
   applyDailyAutoBlock,
   renderDailySection,
   renderWeeklyPage,
+  renderCandidatesPage,
   renderAllJobsPage,
   discoverJobFiles,
   loadAllJobs,
@@ -73,6 +74,18 @@ test("renderers include expected headings and no badges on All Jobs", () => {
       sourceFile: "x",
     },
     {
+      name: "periodic-ci-openshift-rhwa-system-tests-main-5.0-upstream-e2e-nhc-candidate-daily-aws",
+      type: "periodic",
+      org: "openshift",
+      repo: "rhwa-system-tests",
+      component: "rhwa-system-tests",
+      variant: "5.0-upstream",
+      target: "e2e-nhc-candidate-daily-aws",
+      cron: "0 5 * * *",
+      scheduleClass: "daily",
+      sourceFile: "x",
+    },
+    {
       name: "periodic-ci-medik8s-fence-agents-remediation-main-5.0-e2e-system-tests-far-fbc-upgrade",
       type: "periodic",
       org: "medik8s",
@@ -125,6 +138,7 @@ test("renderers include expected headings and no badges on All Jobs", () => {
     /job-history\/gs\/origin-ci-test\/logs\/periodic-ci-openshift-rhwa-system-tests-main-5\.0-upstream-e2e-far-daily-aws/,
   );
   assert.doesNotMatch(daily, /fbc-upgrade/);
+  assert.doesNotMatch(daily, /e2e-nhc-candidate-daily-aws/);
   assert.doesNotMatch(daily, /konflux/);
   assert.doesNotMatch(daily, /## FAR/);
 
@@ -133,6 +147,16 @@ test("renderers include expected headings and no badges on All Jobs", () => {
   assert.match(weekly, /^## Version 5\.0$/m);
   assert.match(weekly, /^### konflux$/m);
   assert.match(weekly, /0 16 \* \* 2/);
+  assert.doesNotMatch(weekly, /e2e-nhc-candidate-daily-aws/);
+
+  const candidates = renderCandidatesPage(jobs);
+  assert.match(candidates, /^# Candidates$/m);
+  assert.match(candidates, /e2e-nhc-candidate-daily-aws/);
+  assert.match(
+    candidates,
+    /badge\.svg\?jobs=periodic-ci-openshift-rhwa-system-tests-main-5\.0-upstream-e2e-nhc-candidate-daily-aws/,
+  );
+  assert.doesNotMatch(candidates, /e2e-far-daily-aws/);
 
   const allJobs = renderAllJobsPage(jobs);
   assert.match(allJobs, /All Jobs/);
@@ -256,6 +280,7 @@ test("updateWiki is idempotent and skips unchanged files", () => {
     const first = updateWiki(wikiDir, jobs);
     assert.deepEqual(first.changed.sort(), [
       "All-Jobs.md",
+      "Candidates.md",
       "Home.md",
       "Weekly-CI-Status.md",
     ]);
@@ -269,6 +294,7 @@ test("updateWiki is idempotent and skips unchanged files", () => {
     assert.deepEqual(second.changed, []);
     assert.deepEqual(second.skipped.sort(), [
       "All-Jobs.md",
+      "Candidates.md",
       "Home.md",
       "Weekly-CI-Status.md",
     ]);
