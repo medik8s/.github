@@ -77,7 +77,7 @@ jobs:
 
           git config user.name "medik8s-wiki-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Home.md Weekly-CI-Status.md All-Jobs.md
+          git add Home.md Weekly-CI-Status.md Candidates.md All-Jobs.md
           git commit -m "ci: refresh CI status wiki pages from openshift/release"
           DEFAULT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
           git push "https://x-access-token:${WIKI_TOKEN}@github.com/medik8s/.github.wiki.git" "HEAD:${DEFAULT_BRANCH}"
