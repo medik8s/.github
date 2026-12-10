@@ -122,6 +122,26 @@ jobs:
           PACKAGE_NAME=$(grep "operators.operatorframework.io.bundle.package.v1:" operator/bundle/metadata/annotations.yaml | awk '{print $2}')
           echo "OPERATOR_NAME=${PACKAGE_NAME:-$(basename "${PROJECT}")}" >> $GITHUB_ENV
 
+      - name: Generate release-config for FBC auto-release
+        if: ${{ inputs.community == 'OKD' }}
+        run: |
+          if [ ! -d operator/bundle ]; then
+            echo "::error::operator/bundle missing after community build."
+            exit 1
+          fi
+          cat > operator/bundle/release-config.yaml <<EOF
+          ---
+          catalog_templates:
+            - template_name: v${OCP_VERSION}.yaml
+              channels: [stable]
+          EOF
+          if [ -n "${PREVIOUS_VERSION}" ]; then
+            echo "    replaces: ${OPERATOR_NAME}.${PREVIOUS_VERSION}" >> operator/bundle/release-config.yaml
+          fi
+          if [ -n "${SKIP_RANGE_LOWER}" ]; then
+            echo "    skipRange: '>=${SKIP_RANGE_LOWER} <${VERSION}'" >> operator/bundle/release-config.yaml
+          fi
+
       - name: Copy bundle
         run: |
           mkdir -p "community/operators/${OPERATOR_NAME}/${VERSION}"
