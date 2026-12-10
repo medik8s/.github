@@ -199,7 +199,7 @@ test("version/variant helpers and WAO/interop buckets", () => {
 
   assert.equal(
     jobBucket({
-      name: "periodic-ci-medik8s-workload-availability-operator-wao-5.0-install-wao-nmo-daily-aws",
+      name: "periodic-ci-medik8s-workload-availability-operator-main-5.0-install-wao-nmo-daily-aws",
       component: "workload-availability-operator",
       target: "install-wao-nmo-daily-aws",
     }),
@@ -264,7 +264,7 @@ test("updateWiki is idempotent and skips unchanged files", () => {
     /** @type {import('../scripts/wiki-ci-status.cjs').DiscoveredJob[]} */
     const jobs = [
       {
-        name: "periodic-ci-medik8s-workload-availability-operator-wao-5.0-install-wao-nmo-daily-aws",
+        name: "periodic-ci-medik8s-workload-availability-operator-main-5.0-install-wao-nmo-daily-aws",
         type: "periodic",
         org: "medik8s",
         repo: "workload-availability-operator",
