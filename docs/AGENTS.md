@@ -1,16 +1,25 @@
-# AGENTS.md — Red Hat Knowledgebase (KCS) markdown rules for `faq_draft.md`
+# AGENTS.md — Red Hat Knowledgebase (KCS) markdown rules for the RHWA FAQ files
 
 Source: [Markdown Help — Red Hat Customer Portal (article 7056942)](https://access.redhat.com/articles/7056942)
 
 ## Scope
 
-**These rules apply to one file only: [`faq_draft.md`](faq_draft.md).**
+**These rules apply to two files only: [`faq_draft.md`](faq_draft.md) and
+[`faq_current.md`](faq_current.md).**
 
-That file is destined for the Red Hat Customer Portal as a KCS article, so it must
-follow Red Hat Knowledgebase markdown rather than GitHub-flavored markdown. Do not
-apply anything in this document to any other file — including other files in this
-`docs/` directory. For every other markdown file in the repository, follow the
-top-level [`AGENTS.md`](../AGENTS.md) and ordinary GitHub-flavored markdown.
+`faq_draft.md` is destined for the Red Hat Customer Portal as a KCS article, so it
+must follow Red Hat Knowledgebase markdown rather than GitHub-flavored markdown.
+
+`faq_current.md` is a live mirror of the RHWA FAQ as currently published on the
+Customer Portal at
+[node/7146208](https://dxp-kbase-prod.apps.ext-waf.spoke.prod.us-west-2.aws.paas.redhat.com/node/7146208).
+Because it reflects the live KCS article, it must conform to the same Red Hat
+Knowledgebase markdown rules and formatting as `faq_draft.md`, not GitHub-flavored
+markdown.
+
+Do not apply anything in this document to any other file — including other files
+in this `docs/` directory. For every other markdown file in the repository, follow
+the top-level [`AGENTS.md`](../AGENTS.md) and ordinary GitHub-flavored markdown.
 
 The Red Hat Knowledgebase uses **markdown, not HTML**. Inline HTML is currently
 accepted in some fields but is **not encouraged** — do not emit it.
@@ -22,8 +31,8 @@ CommonMark today; the exceptions are called out as **Non-CommonMark** below.
 
 ## Rules for agents
 
-0. **Check the file first.** If you are not editing `faq_draft.md`, stop reading —
-   none of the rules below apply.
+0. **Check the file first.** If you are not editing `faq_draft.md` or
+   `faq_current.md`, stop reading — none of the rules below apply.
 1. **Write CommonMark-compatible syntax.** When a construct has both a portable and
    a Red Hat–specific form, emit the portable one. Syntax that only works in today's
    KCS parser will break as the parser changes.
