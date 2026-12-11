@@ -1,0 +1,22 @@
+{
+  "name": "openshift-architecture-visuals",
+  "version": "0.1.0",
+  "description": "Source-verified interactive and static HTML architecture documentation for OpenShift, medik8s and KubeVirt projects.",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "medik8s",
+    "url": "https://github.com/medik8s"
+  },
+  "homepage": "https://github.com/medik8s/.github/tree/main/plugins/openshift-architecture-visuals",
+  "repository": "https://github.com/medik8s/.github",
+  "keywords": [
+    "openshift",
+    "kubernetes",
+    "kubevirt",
+    "medik8s",
+    "architecture",
+    "documentation",
+    "diagrams",
+    "svg"
+  ]
+}
