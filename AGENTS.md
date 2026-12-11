@@ -118,8 +118,10 @@ remain valid; `designs/AGENTS.md` defines how the two relate.
 ## Writing Red Hat Knowledgebase (KCS) content
 
 `docs/faq_draft.md` is destined for the Red Hat Customer Portal, so it uses Red Hat
-Knowledgebase markdown instead of GitHub-flavored markdown. When — and only when —
-editing that file, follow [`docs/AGENTS.md`](docs/AGENTS.md) (derived from
+Knowledgebase markdown instead of GitHub-flavored markdown. `docs/faq_current.md`
+is a live mirror of the RHWA FAQ as currently published on the Customer Portal, so
+it follows the same rules. When — and only when — editing either file, follow
+[`docs/AGENTS.md`](docs/AGENTS.md) (derived from
 [Markdown Help, article 7056942](https://access.redhat.com/articles/7056942)).
 In short: markdown only — no inline HTML, write CommonMark-compatible syntax,
 reserve `#` for the article title, indent with spaces only, and avoid the
