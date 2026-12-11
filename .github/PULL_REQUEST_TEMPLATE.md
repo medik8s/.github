@@ -1,51 +1,30 @@
-<!-- Thanks for contributing to our project! We appreciate your time and effort.
-Please review the Contributing Guide (https://github.com/medik8s/.github/blob/main/CONTRIBUTING.md)
-and fill out the information below to expedite the review and merge of your pull request.
--->
+<!-- Thanks for contributing! Before submitting, please review the
+Contributing Guide: https://github.com/medik8s/.github/blob/main/CONTRIBUTING.md -->
 
 #### Why we need this PR
-<!--
-Outline the purpose of this PR, whether it's addressing a bug, implementing a new feature, or solving a specific problem.
--->
+<!-- Bug fix, feature, or the problem it solves. -->
 
 #### Changes made
-<!-- Outline the specific changes made in this merge request. -->
-
+<!-- What this PR changes. -->
 
 #### Which issue(s) this PR fixes
 <!--
-Any reference to relevant issue(s).
-Please use the following format, so that the issue will be automatically closed when this PR is merged (see https://help.github.com/articles/closing-issues-using-keywords/)
-
-`Fixes #<issue number>`
-
-If there is not a correspondent issue yet, you might want to open a new one yourself, describing the problem you observed.
+Use `Fixes #<issue number>` to close the issue automatically on merge.
+If there's no issue yet, please open one describing the problem.
 -->
-
 
 #### Test plan
 <!--
-Please, make sure that this PR meets all the necessary quality gates before submitting for review:
-
-- Existing Unit and E2E tests are passing
-- New features or bug fixes should be covered by new Unit and/or E2E tests.
-
-This will help us to ensure that your changes are working as expected and will not break in the future.
- 
-In order to save cloud resources, we invite you to submit the PR as a draft and run a single E2E test job, e.g. adding a comment to the PR with the following message in order to run E2E test on OCP 4.15 only:
-
-> /test 4.15-openshift-e2e
-
-In case you are unable to verify E2E test prior to submit the PR, we suggest to use the WIP (Work In Progress) title prefix (e.g. "[WIP] <Title of the PR>"), and then follow the above mentioned manual test steps. Once the E2E job passes, you can remove the WIP prefix and request a review.
+- Unit and E2E tests must pass; new features and bug fixes need new test coverage.
+- Any change to features, or new features require updated tests or new tests created.
+  See: https://github.com/openshift/rhwa-system-tests/blob/main/docs/TESTCASES/AGENTS.md
+- Can't run E2E yet? Prefix the title with [WIP] and remove it once the job passes.
+- [Highly suggested extension to discover tests](https://github.com/kaovilai/github-bot-command-palette/tree/main)
 -->
 
 #### Design document changes
-<!--
-Skip this section entirely if this PR does not modify anything under `designs/`
-in the medik8s/.github repository.
--->
-
 - [ ] Files follow [`designs/AGENTS.md`](https://github.com/medik8s/.github/blob/main/designs/AGENTS.md) (naming, folder routing, YAML frontmatter)
-- [ ] New proposals were renamed from the `0000-` draft prefix to this PR's number
-- [ ] Frontmatter `status` and `updated` reflect the current state
-- [ ] Moving to `implementable` or beyond: a structured design review was done (see the `review-design` skill)
+- [ ] New proposals renamed from the `0000-` draft prefix to this PR's number
+- [ ] Frontmatter `status` and `updated` are current
+- [ ] Moving to `implementable` or beyond: structured design review done (see the `review-design` skill)
+- [ ] Post designs to https://github.com/medik8s/.github/tree/main/designs
