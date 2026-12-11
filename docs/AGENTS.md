@@ -49,6 +49,11 @@ CommonMark today; the exceptions are called out as **Non-CommonMark** below.
    draft first.
 8. **Escape literal formatting characters** with a backslash: `\*`, `\-`, `\#`,
    `\>`, `\[`, `\]`, `\(`, `\)`, `\\`, `` \` ``.
+9. **Capitalize every word when a product name is spelled out**, including words
+   after a hyphen: `Storage-Based Remediation`, not `Storage-based Remediation`.
+   This applies to the operators' full names (Fence Agents Remediation, Machine
+   Deletion Remediation, Self Node Remediation, Storage-Based Remediation) and
+   similar spelled-out product names.
 
 ## Blockquotes
 
