@@ -117,7 +117,11 @@ jobs:
   unit-test:
     name: Unit Test
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+# The job runs `make test`, whose go test budget is -timeout 25m; the
+# previous 20-minute job wall cancelled any run that used its own test
+# budget (or shuffled a slow envtest suite past it), reporting green
+# complete runs as failures.
+    timeout-minutes: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
