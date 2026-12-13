@@ -632,7 +632,7 @@ trigger_community_workflows() {
 
 validate_skip_range() {
     local op="$1" repo="$2" version="$3" community="$4" fork_repo="$5" branch="$6"
-    local manifest_path csv line
+    local manifest_path csv skip_range
 
     manifest_path=$(gh api "repos/${fork_repo}/contents/operators/${repo}/${version}/manifests?ref=${branch}" \
         --jq '.[]|select(.name|endswith("clusterserviceversion.yaml"))|.path' 2>/dev/null | head -1)
@@ -642,14 +642,15 @@ validate_skip_range() {
     fi
 
     csv=$(gh api "repos/${fork_repo}/contents/${manifest_path}?ref=${branch}" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)
-    line=$(printf '%s\n' "$csv" | grep -m1 'olm.skipRange:' || true)
+    skip_range=$(printf '%s\n' "$csv" | yq e '.metadata.annotations."olm.skipRange" // ""' - 2>/dev/null) || skip_range=""
+    local empty_bound='(^|[[:space:]])(>=|<=|>|<)[[:space:]]*($|[<>])'
 
-    if [[ -z "$line" ]]; then
-        warn "[$op $version] $community bundle has no olm.skipRange"
-    elif [[ "$line" =~ \>=[[:space:]]*\< ]]; then
-        warn "[$op $version] $community bundle has invalid empty skipRange: ${line#*olm.skipRange: }"
+    if [[ -z "$skip_range" ]]; then
+        warn "[$op $version] $community bundle has missing or empty olm.skipRange"
+    elif [[ "$skip_range" =~ $empty_bound ]]; then
+        warn "[$op $version] $community bundle has invalid empty skipRange bound: $skip_range"
     else
-        info "[$op $version] $community skipRange: ${line#*olm.skipRange: }"
+        info "[$op $version] $community skipRange: $skip_range"
         return 0
     fi
 
