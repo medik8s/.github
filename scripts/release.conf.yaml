@@ -19,34 +19,38 @@
 
 releases:
   - operator: NHC
-    version: "0.12.1"
-    previous: "0.12.0"
-    ocp_version: "4.22"
-    skip_range_lower: "0.10.0"
+    version: "5.8.0"
+    previous: "0.12.1"
+    ocp_version: "5.0"
+    skip_range_lower: "0.1.0"
 
   - operator: SNR
-    version: "0.13.1"
-    previous: "0.13.0"
-    ocp_version: "4.22"
+    version: "5.8.0"
+    previous: "0.13.1"
+    ocp_version: "5.0"
+    skip_range_lower: "0.4.0"
 
   - operator: FAR
-    version: "0.8.1"
-    previous: "0.8.0"
-    ocp_version: "4.22"
+    version: "5.8.0"
+    previous: "0.8.1"
+    ocp_version: "5.0"
+    skip_range_lower: "0.0.1"
 
   - operator: NMO
-    version: "0.21.1"
-    previous: "0.21.0"
-    downstream_version: "5.7.1"
-    ocp_version: "4.22"
+    version: "5.8.0"
+    previous: "0.21.1"
+    ocp_version: "5.0"
+    skip_range_lower: "0.12.0"
 
   - operator: MDR
-    version: "0.7.1"
-    previous: "0.7.0"
+    version: "5.8.0"
+    previous: "0.7.1"
     targets: [okd]
-    ocp_version: "4.22"
+    ocp_version: "5.0"
+    skip_range_lower: "0.0.1"
 
   - operator: SBR
-    version: "0.3.1"
-    previous: "0.3.0"
-    ocp_version: "4.22"
+    version: "5.8.0"
+    previous: "0.3.1"
+    ocp_version: "5.0"
+    skip_range_lower: "0.3.0"
