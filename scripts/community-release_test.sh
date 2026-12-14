@@ -964,6 +964,75 @@ if [[ "$1" == "api" && "$2" == repos/*/contents/operators/* ]]; then exit 1; fi
 if [[ "$1" == "api" && "$2" == repos/medik8s/*/git/refs/heads/* ]]; then echo '"'"'{"ref":"found"}'"'"'; exit 0; fi
 echo "unexpected gh call: $*" >&2; exit 1'
 
+run_skip_range_validation() {
+    local csv="$1"
+    local mock_dir
+    mock_dir=$(make_mock_dir)
+    cat > "${mock_dir}/gh" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "$2" == *"/manifests?ref="* ]]; then
+    echo "operators/snr/0.3.1/manifests/snr.clusterserviceversion.yaml"
+elif [[ "$2" == *".clusterserviceversion.yaml?ref="* ]]; then
+    printf '%s' "$MOCK_CSV" | base64 | tr -d '\n'
+else
+    exit 1
+fi
+MOCK
+    chmod +x "${mock_dir}/gh"
+    local output rc=0
+    output=$(
+        export PATH="${mock_dir}:${PATH}" MOCK_CSV="$csv"
+        source "${SCRIPT_DIR}/community-release.sh"
+        DRY_RUN=true
+        validate_skip_range SNR snr 0.3.1 K8S medik8s/community-operators release-branch
+    ) || rc=$?
+    rm -rf "$mock_dir"
+    [[ $rc -eq 0 ]] || { echo "$output"; return 1; }
+    printf '%s\n' "$output"
+}
+
+test_skip_range_empty_value_requires_approval() {
+    local output
+    output=$(run_skip_range_validation 'metadata:
+  annotations:
+    olm.skipRange: ""') || return 1
+    assert_output_contains "empty skipRange" "$output" "Would require approval"
+}
+
+test_skip_range_empty_upper_bound_requires_approval() {
+    local output
+    output=$(run_skip_range_validation "metadata:
+  annotations:
+    olm.skipRange: '>=0.2.0 <'") || return 1
+    assert_output_contains "empty upper bound" "$output" "Would require approval"
+}
+
+test_skip_range_empty_lower_bound_requires_approval() {
+    local output
+    output=$(run_skip_range_validation "metadata:
+  annotations:
+    olm.skipRange: '>= <0.3.1'") || return 1
+    assert_output_contains "empty lower bound" "$output" "Would require approval"
+}
+
+test_skip_range_valid_upper_bound_needs_no_approval() {
+    local output
+    output=$(run_skip_range_validation "metadata:
+  annotations:
+    olm.skipRange: '<0.3.1'") || return 1
+    assert_output_contains "valid skipRange" "$output" "skipRange: <0.3.1" || return 1
+    assert_output_not_contains "valid skipRange" "$output" "Would require approval"
+}
+
+test_skip_range_valid_bounds_need_no_approval() {
+    local output
+    output=$(run_skip_range_validation "metadata:
+  annotations:
+    olm.skipRange: '>=0.2.0 <0.3.1'") || return 1
+    assert_output_contains "valid bounds" "$output" "skipRange: >=0.2.0 <0.3.1" || return 1
+    assert_output_not_contains "valid bounds" "$output" "Would require approval"
+}
+
 # ── MDR with okd-only targets excluded from K8S ─────────────────────────────
 
 test_mdr_excluded_for_k8s() {
@@ -1268,6 +1337,11 @@ run_test "both targets → -k8s and -okd-{ocp} branch suffixes" test_branch_suff
 run_test "existing PR → skip creation" test_pr_already_exists
 run_test "already released version → skip PR" test_version_already_released
 run_test "released with replaces mismatch → warn" test_version_released_replaces_mismatch
+run_test "empty skipRange requires approval" test_skip_range_empty_value_requires_approval
+run_test "empty skipRange upper bound requires approval" test_skip_range_empty_upper_bound_requires_approval
+run_test "empty skipRange lower bound requires approval" test_skip_range_empty_lower_bound_requires_approval
+run_test "valid upper bound needs no approval" test_skip_range_valid_upper_bound_needs_no_approval
+run_test "valid bounds need no approval" test_skip_range_valid_bounds_need_no_approval
 
 echo ""
 echo "=== multi-version ==="

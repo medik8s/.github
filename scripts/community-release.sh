@@ -630,6 +630,42 @@ trigger_community_workflows() {
     fi
 }
 
+validate_skip_range() {
+    local op="$1" repo="$2" version="$3" community="$4" fork_repo="$5" branch="$6"
+    local manifest_path csv skip_range
+
+    manifest_path=$(gh api "repos/${fork_repo}/contents/operators/${repo}/${version}/manifests?ref=${branch}" \
+        --jq '.[]|select(.name|endswith("clusterserviceversion.yaml"))|.path' 2>/dev/null | head -1)
+    if [[ -z "$manifest_path" ]]; then
+        warn "[$op $version] $community: cannot locate CSV on ${fork_repo}:${branch} to validate skipRange"
+        return 0
+    fi
+
+    csv=$(gh api "repos/${fork_repo}/contents/${manifest_path}?ref=${branch}" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)
+    skip_range=$(printf '%s\n' "$csv" | yq e '.metadata.annotations."olm.skipRange" // ""' - 2>/dev/null) || skip_range=""
+    local empty_bound='(^|[[:space:]])(>=|<=|>|<)[[:space:]]*($|[<>])'
+
+    if [[ -z "$skip_range" ]]; then
+        warn "[$op $version] $community bundle has missing or empty olm.skipRange"
+    elif [[ "$skip_range" =~ $empty_bound ]]; then
+        warn "[$op $version] $community bundle has invalid empty skipRange bound: $skip_range"
+    else
+        info "[$op $version] $community skipRange: $skip_range"
+        return 0
+    fi
+
+    if [[ "$DRY_RUN" == true ]]; then
+        echo "[dry-run] Would require approval because skipRange is missing or invalid"
+        return 0
+    fi
+
+    local answer
+    read -rp "    Continue creating the PR anyway? [y/N] " answer
+    if [[ "$answer" != [yY] ]]; then
+        die "[$op $version] $community: PR creation aborted (skipRange not approved)"
+    fi
+}
+
 create_community_pr() {
     local op="$1" repo="$2" version="$3" previous="$4" pr_body="$5"
     local community="$6" target_repo="$7" fork_repo="$8" branch="$9"
@@ -654,6 +690,8 @@ create_community_pr() {
         PR_URLS+=("$community $op: $existing_pr")
         return 0
     fi
+
+    validate_skip_range "$op" "$repo" "$version" "$community" "$fork_repo" "$branch"
 
     if [[ "$DRY_RUN" == true ]]; then
         echo "[dry-run] gh pr create --repo $target_repo --head medik8s:${branch} --base main --title operator ${repo} (${version}) --body $pr_body"
