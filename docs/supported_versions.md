@@ -85,6 +85,23 @@ Repository: <https://github.com/medik8s/storage-based-remediation>
 | 5.9.x | `medik8s-5.9` | In development |
 | 99.9.9 | `main` | Development branch for the upcoming release |
 
+## Node Remediation Console
+
+Repository: <https://github.com/medik8s/node-remediation-console>
+(branches: <https://github.com/medik8s/node-remediation-console/branches/all>)
+
+An npm project (not a Go operator): its `package.json` version is a `0.0.1`
+placeholder, so the version lines below follow the git release tags.
+
+| Version | Source branch | Status |
+| --- | --- | --- |
+| 0.10.x | `release-0.10` | Supported (oldest active branch; releases: v0.10.1, v0.10.3) |
+| 0.11.x | `release-0.11` | Supported (release: v0.11.0) |
+| 0.12.x | `release-0.12` | Supported (releases: v0.12.0, v0.12.1) |
+| 5.8.x | `medik8s-5.8` | Supported (release: v5.8.0) |
+| 5.9.x | `medik8s-5.9` | In development |
+| latest | `main` | Active development branch |
+
 ## Workload Availability Operator (WAO)
 
 Repository: <https://github.com/medik8s/workload-availability-operator>
