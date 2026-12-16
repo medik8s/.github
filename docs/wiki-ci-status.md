@@ -8,7 +8,7 @@ definitions in [`openshift/release`](https://github.com/openshift/release).
 
 | Page | File | Behavior |
 | --- | --- | --- |
-| Home (Current CI Status) | `Home.md` | Only `*-daily-*` periodics (excluding `*-candidate-*`) with Prow `badge.svg` + history link; only the marker block is overwritten |
+| Home (Current CI Status) | `Home.md` | Only `*-daily-*` periodics (excluding `*-candidate-*`) with Prow `badge.svg` + history link (`test-platform-results-public`); only the marker block is overwritten |
 | Weekly CI Status | `Weekly-CI-Status.md` | Fully regenerated (same badge style; excludes candidates) |
 | Candidates | `Candidates.md` | Periodics with `candidate` in the name/target; fully regenerated |
 | All Jobs | `All-Jobs.md` | Fully regenerated; sections: PRs (general), PRs (by operator), Periodics, Other |
