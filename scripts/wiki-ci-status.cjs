@@ -34,7 +34,7 @@ const yaml = require("js-yaml");
 const DAILY_START = "<!-- AUTO-GENERATED:DAILY-START -->";
 const DAILY_END = "<!-- AUTO-GENERATED:DAILY-END -->";
 const HISTORY_BASE =
-  "https://prow.ci.openshift.org/job-history/gs/origin-ci-test/logs";
+  "https://prow.ci.openshift.org/job-history/gs/test-platform-results-public/logs";
 const BADGE_BASE = "https://prow.ci.openshift.org/badge.svg?jobs=";
 const VARIANT_LABEL = "ci-operator.openshift.io/variant";
 

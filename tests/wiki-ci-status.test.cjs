@@ -135,7 +135,7 @@ test("renderers include expected headings and no badges on All Jobs", () => {
   );
   assert.match(
     daily,
-    /job-history\/gs\/origin-ci-test\/logs\/periodic-ci-openshift-rhwa-system-tests-main-5\.0-upstream-e2e-far-daily-aws/,
+    /job-history\/gs\/test-platform-results-public\/logs\/periodic-ci-openshift-rhwa-system-tests-main-5\.0-upstream-e2e-far-daily-aws/,
   );
   assert.doesNotMatch(daily, /fbc-upgrade/);
   assert.doesNotMatch(daily, /e2e-nhc-candidate-daily-aws/);
