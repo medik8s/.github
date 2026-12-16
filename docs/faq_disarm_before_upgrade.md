@@ -46,7 +46,7 @@ oc logs -n <snr-namespace> -l k8s-app=self-node-remediation --prefix --tail=200 
 ```
 
 - `"watchdog started"` — the agent opened and armed the device at startup.
-- `"disarmed watchdog"` — graceful shutdown succeeded; the watchdog will not fire.
+- `"disarmed watchdog"` — graceful shutdown succeeded; the watchdog will not fire. This is not guaranteed on `nowayout` hardware (the agent cannot detect it — see the state check in step 3).
 - `"failed to disarm watchdog!"` — shutdown could not write the magic close; treat the node as still armed until confirmed otherwise (see step 3).
 - `"failed to get timeout of watchdog, disarmed"` — the agent could not read the hardware timeout at startup and disarmed itself immediately; this node was never actually protected.
 
@@ -56,19 +56,35 @@ logs alone — a SIGKILLed pod writes no log line at all):
 ```bash
 oc debug node/<node-name> -- chroot /host sh -c '
   for w in /dev/watchdog*; do
+    [ -e "$w" ] || continue
+    d=/sys/class/watchdog/$(basename "$(readlink -f "$w")")
     echo "== $w =="
-    wdctl "$w" 2>/dev/null || cat "/sys/class/watchdog/$(basename "$w")/state" 2>/dev/null
+    cat "$d/state" 2>/dev/null \
+      || echo "no sysfs state file; check for holders with: fuser -v $w"
   done
   lsmod | grep -i softdog
 '
 ```
 
-`wdctl` (util-linux) prints `Status` flags including whether the device is
-currently keeping itself alive; on kernels without `wdctl`, the sysfs
-`state` file under `/sys/class/watchdog/watchdogN/` reports `active` or
-`inactive`. The `lsmod` line tells you whether the fallback `softdog` kernel
-module is loaded — if it is, a watchdog is armed even though you may have
-expected only a hardware device to be used.
+The sysfs `state` file under `/sys/class/watchdog/<device>/` is the
+authoritative runtime check: `active` means the watchdog is armed, `inactive`
+means it is disarmed. Do not use `wdctl` (util-linux) to answer this question —
+it prints only identity, timeouts, and capability flags, never whether the
+watchdog is running, so a successful run proves nothing about armed state. It is
+also risky on a node you have just disarmed: opening `/dev/watchdog` starts the
+watchdog (the kernel starts it on open), and `wdctl` closes it with the magic
+`V` — which drivers configured with `nowayout` ignore, leaving the timer
+running. If a device node has no matching sysfs entry (its driver does not use
+the kernel watchdog core), there is no `state` file — instead check whether any
+process still holds the device open (`fuser -v /dev/watchdog*`). A
+`/dev/watchdog` node with no sysfs entry of its own is usually the kernel's
+legacy alias (misc major 10, minor 130) for watchdog device 0 — it is the same
+underlying device as `/dev/watchdog0`, and its state is reported under
+`/sys/class/watchdog/watchdog0/state`, which the loop above prints separately.
+The `lsmod`
+line tells you whether the fallback `softdog` kernel module is loaded — if it
+is, there is an additional software watchdog device that can be armed even
+though you may have expected only a hardware device to be used.
 
 **4. Cross-check against the node annotations the agent maintains:**
 
@@ -106,7 +122,13 @@ oc logs -n <sbr-namespace> -l app=sbr-agent --prefix --tail=200 \
 
 ```bash
 oc debug node/<node-name> -- chroot /host sh -c '
-  for w in /dev/watchdog*; do echo "== $w =="; wdctl "$w" 2>/dev/null; done
+  for w in /dev/watchdog*; do
+    [ -e "$w" ] || continue
+    d=/sys/class/watchdog/$(basename "$(readlink -f "$w")")
+    echo "== $w =="
+    cat "$d/state" 2>/dev/null \
+      || echo "no sysfs state file; check for holders with: fuser -v $w"
+  done
 '
 
 # agent metrics (port 8082) from inside the pod:
@@ -167,7 +189,11 @@ oc get node <node-name> -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{
 If `NodeHealthCheck` (NHC) is installed and configured to create
 `SelfNodeRemediation` or `StorageBasedRemediation` CRs, pause it too (step 2
 below) — otherwise it can create a new CR for either operator to act on while
-you're mid-upgrade.
+you're mid-upgrade. Don't pause while a remediation is still in flight,
+though: while paused, NHC stops managing in-flight remediation CRs entirely —
+a stuck CR is never timed out and a completed CR is never cleaned up once its
+node recovers (see step 2). Settle in-flight remediations first (step 1),
+then pause.
 
 ## Step-by-step pre-upgrade procedure
 
@@ -182,9 +208,10 @@ or, under an OLM/RHWA bundle install, a shared namespace such as
 oc get csv -A | grep -Ei 'self-node|storage-based'
 ```
 
-Check the SNR version against the RHWA-1942 fix (rhwa-5.8-0 downstream, or
-upstream commit containing [PR #375](
-https://github.com/medik8s/self-node-remediation/pull/375)):
+Check whether your SNR includes the RHWA-1942 fix. **The fix is available in
+RHWA 5.8 and later** (downstream build `rhwa-5.8-0`); if you run an upstream
+build, look for the fix commit [PR #375](
+https://github.com/medik8s/self-node-remediation/pull/375) instead:
 
 ```bash
 oc get csv -A | grep -i self-node
@@ -196,7 +223,9 @@ whether the fix is present — check your build's commit log for PR #375 instead
 
 ### 1. Verify nothing is in flight
 
-Remediations must be **finished or cancelled** before you disarm anything.
+Remediations must be **finished or cancelled** before you disarm anything. Skip
+the commands for an operator you don't run — a command errors with `the server
+doesn't have a resource type` when that operator's CRD isn't installed.
 
 ```bash
 oc get selfnoderemediations -A              # none, or Succeeded with no finalizer
@@ -208,7 +237,7 @@ Leftover taints and cordons from interrupted remediations:
 ```bash
 oc get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints \
   | grep -E 'remediation\.medik8s\.io|out-of-service'
-oc get nodes --no-headers | awk '$5=="SchedulingDisabled"'
+oc get nodes -o custom-columns=NAME:.metadata.name,CORDONED:.spec.unschedulable | awk '$2=="true"'
 ```
 
 To cancel an SBR remediation, delete its CR — the finalizer
@@ -238,14 +267,25 @@ in-flight remediations. Add an explicit pause:
 
 ```bash
 oc patch nhc/<name> --type=merge \
-  -p '{"spec":{"pauseRequests":["paused for cluster upgrade by <you>"]}}'
+  -p "{\"spec\":{\"pauseRequests\":$(oc get nhc/<name> -o json | jq -c '(.spec.pauseRequests // []) + ["paused for cluster upgrade by <you>"]')}}"
 
 # verify
 oc get nhc/<name> -o jsonpath='{.status.phase}{"\n"}'   # -> Paused
 ```
 
 Each entry in `pauseRequests` is free-form; NHC blocks all new remediations
-while the list is non-empty and lists the reasons in `status.phase`.
+while the list is non-empty and lists the reasons in `status.phase`. The field
+is designed for several actors to pause NHC at once (each entry names the
+requesting party), so the patch above appends your entry to any already present
+(requires `jq`). A plain merge patch would replace the whole list and silently
+drop other actors' pause requests.
+
+Once `status.phase` shows `Paused`, re-run the step 1 checks. A remediation CR
+created in the interval before the pause took effect would otherwise surface
+only at the step 5 verification, after the disarm work is already done — and
+while paused NHC stops managing existing CRs entirely (no timeout annotation,
+no cleanup once a node recovers), so anything found must be cleaned up per
+step 1 before continuing.
 
 Per-node alternative: NHC also skips any node labeled
 `remediation.medik8s.io/exclude-from-remediation=true` (see the SNR step
@@ -253,13 +293,17 @@ below, which uses the same label).
 
 ### 3. SBR: enable detect-only mode
 
-`detectOnlyMode: Enabled` makes SBR agents use a no-op mock watchdog (the real
-`/dev/watchdog` device is never armed), skip self-fencing, and makes the
-remediation controller withhold cordon/fence/taint. Detection (the
-`SBRStorageUnhealthy` node condition) keeps working, so you retain visibility:
+Skip this step if you don't run SBR. `detectOnlyMode: Enabled` makes SBR
+agents use a no-op mock watchdog (the real `/dev/watchdog` device is never
+armed), skip self-fencing, and makes the remediation controller withhold
+cordon/fence/taint. Detection (the `SBRStorageUnhealthy` node condition) keeps
+working, so you retain visibility:
 
 ```bash
 oc get storagebasedremediationconfig -A    # note the name/namespace
+# record the current mode so it can be restored after the upgrade
+oc get storagebasedremediationconfig <name> -n <namespace> \
+  -o jsonpath='{.spec.detectOnlyMode}{"\n"}' > sbr-detect-only-before.txt
 oc patch storagebasedremediationconfig <name> -n <namespace> --type=merge \
   -p '{"spec":{"detectOnlyMode":"Enabled"}}'
 ```
@@ -295,10 +339,11 @@ oc get node <name> -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.stat
 
 ### 4. SNR: disarm the watchdogs
 
-There is **no CR field or annotation that disarms a running watchdog** —
-deliberately (RHWA-1597). The watchdog is disarmed when the agent process
-shuts down gracefully: it writes the magic `V` character to the device and
-closes it, which disarms watchdog drivers that support magic-close.
+Skip this step if you don't run SNR. There is **no CR field or annotation that
+disarms a running watchdog** — deliberately (RHWA-1597). The watchdog is
+disarmed when the agent process shuts down gracefully: it writes the magic `V`
+character to the device and closes it, which disarms watchdog drivers that
+support magic-close.
 
 Two supported ways to remove the agents:
 
@@ -307,6 +352,11 @@ The SNR DaemonSet has a node affinity that excludes nodes carrying this label;
 labeling a node evicts its agent pod, which disarms that node's watchdog:
 
 ```bash
+# first record which nodes were already deliberately excluded, so their label
+# survives the post-upgrade re-include
+oc get nodes -l remediation.medik8s.io/exclude-from-remediation=true -o name \
+  > snr-previously-excluded.txt
+
 for node in $(oc get nodes -o name); do
   oc label $node remediation.medik8s.io/exclude-from-remediation=true
 done
@@ -327,10 +377,14 @@ oc delete snrconfig self-node-remediation-config -n <snr-namespace>
 Caveats for either option:
 
 - **Eviction is graceful only if the pods terminate within their grace
-  period** (10s). If an agent is SIGKILLed, no `V` is written — and on
-  hardware watchdogs loaded with `nowayout`, the board will reboot once the
-  timeout expires even though the process is gone. Watch the pods leave every
-  node; don't rush this step.
+  period** (10s). If an agent is SIGKILLed, no `V` is written and the watchdog
+  stays armed. The same is true on hardware loaded with `nowayout` even after
+  a graceful shutdown: the kernel refuses to stop the watchdog, and the agent
+  still logs "disarmed watchdog" — so neither the pod check nor the agent's
+  own log proves disarm. On watchdog-core kernels the kernel keeps feeding
+  such a watchdog itself, so the node usually does not reboot, but the
+  watchdog is still armed. Watch the pods leave every node and confirm the
+  sysfs `state` on each one (see the gate in step 5); don't rush this step.
 - **Keep the API server healthy while agents terminate.** An agent that loses
   API/peer connectivity mid-shutdown can still self-fence — there is a short
   race window during eviction before the pod exits.
@@ -345,10 +399,13 @@ Caveats for either option:
 ### 5. Final verification
 
 ```bash
+# run only the checks for the operators you have installed; a check errors
+# with "the server doesn't have a resource type" if that operator isn't
 oc get pods -A -l k8s-app=self-node-remediation                                            # no pods
+oc get selfnoderemediations -A                                                             # nothing in flight
 oc get storagebasedremediationconfig -A -o custom-columns=NAME:.metadata.name,DETECTONLY:.spec.detectOnlyMode  # Enabled
-oc get selfnoderemediations,storagebasedremediations -A                                     # nothing in flight
-oc get nodes --no-headers | awk '$5=="SchedulingDisabled"'                                  # none
+oc get storagebasedremediations -A                                                         # nothing in flight
+oc get nodes -o custom-columns=NAME:.metadata.name,CORDONED:.spec.unschedulable | awk '$2=="true"'   # no output
 ```
 
 If NHC was paused in step 2:
@@ -357,29 +414,68 @@ If NHC was paused in step 2:
 oc get nhc -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\n"}{end}'  # Paused
 ```
 
-Now start the cluster upgrade.
+The watchdog state is the last gate: re-run the sysfs `state` check from
+"How to check agent status and watchdog state" on every node and require
+`inactive` everywhere. A node that still shows `active` is not disarmed:
+
+- If `fuser -v /dev/watchdog*` shows a holder, a process is still feeding the
+  watchdog — identify it before proceeding.
+- If there is no holder, check `cat /sys/class/watchdog/<device>/nowayout`:
+  `1` means the watchdog cannot be stopped from userspace at all. On
+  watchdog-core kernels the kernel itself keeps feeding it, so it will not
+  fire on its own — decide between proceeding with a kernel-fed watchdog or
+  rebooting (and, if possible, reconfiguring the driver) before upgrading.
+
+Do not start the upgrade until every node reports `inactive`, or you have
+consciously accepted a kernel-fed `nowayout` watchdog.
+
+## **!! Now start the cluster upgrade. !!**
 
 ## Post-upgrade: re-arm everything
 
 Reverse the steps in reverse order, then verify each one:
 
 ```bash
-# 1. Re-include nodes / re-arm SNR watchdogs
-for node in $(oc get nodes -o name); do
-  oc label $node remediation.medik8s.io/exclude-from-remediation-
-done
+# 1. Re-include nodes / re-arm SNR watchdogs (skip if you don't run SNR)
+#    Remove the label only where this procedure added it: nodes recorded in
+#    snr-previously-excluded.txt (step 4) keep their pre-existing exclusion.
+if [ -f snr-previously-excluded.txt ]; then
+  for node in $(oc get nodes -o name); do
+    grep -qxF "$node" snr-previously-excluded.txt \
+      || oc label $node remediation.medik8s.io/exclude-from-remediation-
+  done
+else
+  echo "snr-previously-excluded.txt not found - do not remove labels blindly;"
+  echo "identify which nodes were excluded before the upgrade first"
+fi
 # (Option B users: recreate the SelfNodeRemediationConfig singleton instead,
 #  e.g. by re-applying the original CR or reinstalling the operator.)
 oc get pods -A -l k8s-app=self-node-remediation -o wide    # one agent per node
 oc get ds self-node-remediation-ds -n <snr-namespace>      # Desired=Ready=Up-to-date
+# and confirm re-arm with the sysfs state check from "How to check":
+# every node should now report active
 
-# 2. SBR back to enforcing mode
-oc patch storagebasedremediationconfig <name> -n <namespace> --type=merge \
-  -p '{"spec":{"detectOnlyMode":"Disabled"}}'
+# 2. SBR back to its recorded mode (skip if you don't run SBR)
+#    Restore the mode recorded in step 3: go back to Disabled only when
+#    detect-only was enabled by this procedure. A cluster that was already
+#    in detect-only mode stays that way.
+if [ -f sbr-detect-only-before.txt ]; then
+  if grep -q '^Enabled$' sbr-detect-only-before.txt; then
+    echo "SBR was already detect-only before the upgrade - keeping Enabled"
+  else
+    oc patch storagebasedremediationconfig <name> -n <namespace> --type=merge \
+      -p '{"spec":{"detectOnlyMode":"Disabled"}}'
+  fi
+else
+  echo "sbr-detect-only-before.txt not found - not changing detectOnlyMode;"
+  echo "check the recorded state before flipping SBR back to enforcing"
+fi
 
-# 3. Unpause NHC, if you paused it in step 2 above
-oc patch nhc/<name> --type=merge -p '{"spec":{"pauseRequests":[]}}'
-oc get nhc/<name> -o jsonpath='{.status.phase}{"\n"}'      # -> Enabled
+# 3. Unpause NHC, if you paused it in step 2 above — remove only this
+#    procedure's entry, keeping any pauseRequests added by other actors
+oc patch nhc/<name> --type=merge \
+  -p "{\"spec\":{\"pauseRequests\":$(oc get nhc/<name> -o json | jq -c '(.spec.pauseRequests // []) | map(select(. != "paused for cluster upgrade by <you>"))')}}"
+oc get nhc/<name> -o jsonpath='{.status.phase}{"\n"}'      # -> Enabled (stays Paused if other actors' requests remain, as it should)
 ```
 
 ## FAQ
@@ -410,12 +506,17 @@ performs the magic-close on shutdown.
 
 **Why does a node keep rebooting even though the SNR agent is gone?**
 
-Most likely a hardware watchdog driver loaded with `nowayout`: closing the
-device without the magic `V` (e.g. after a SIGKILL) leaves the timer running
-and the board resets when it expires. Disarm it from the node
-(`echo V > /dev/watchdog` and keep the fd open per your driver's semantics,
-or check for `nowayout` in the kernel log), then re-check how the agent pods
-are being evicted.
+A watchdog that is still armed. Check what holds the device
+(`fuser -v /dev/watchdog*`) and read `/sys/class/watchdog/<device>/state` and
+`.../nowayout`. Do **not** try `echo V > /dev/watchdog`: on a `nowayout`
+driver the kernel refuses to stop the watchdog no matter what is written, and
+on any driver the stop only happens when the device is *closed* — opening it
+in the first place starts the watchdog, so this command can arm it instead of
+disarming it. On kernels using the watchdog core, a `nowayout` watchdog that
+nobody holds is kept fed by the kernel and will not fire by itself, so a node
+that is genuinely rebooting usually has another holder (another agent, a
+leftover process) or a driver outside the watchdog core. Identify and stop
+the holder, or plan a controlled reboot of the node.
 
 **Which remediation taints/labels should be clean before an upgrade?**
 
