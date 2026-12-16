@@ -1,1 +1,5 @@
 node_modules/
+
+# Local clone of the org wiki (medik8s/.github.wiki.git), used by the
+# cve-scan publish step — working scratch, never part of this repo
+wiki/
