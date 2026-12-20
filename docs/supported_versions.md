@@ -80,10 +80,10 @@ Repository: <https://github.com/medik8s/storage-based-remediation>
 
 | # | Operator version | Source branch | Status |
 | --- | --- | --- | --- |
-| 1 | 0.3.x | `release-0.3` | Supported (oldest active branch; releases: v0.3.0, v0.3.1) |
-| 2 | 5.8.x | `medik8s-5.8` | Supported (release: v5.8.0) |
-| 3 | 5.9.x | `medik8s-5.9` | In development |
-| 4 | 99.9.9 | `main` | Development branch for the upcoming release |
+| 3 | 0.3.x | `release-0.3` | Supported (oldest active branch; releases: v0.3.0, v0.3.1) |
+| 4 | 5.8.x | `medik8s-5.8` | Supported (release: v5.8.0) |
+| 5 | 5.9.x | `medik8s-5.9` | In development |
+| 6 | 99.9.9 | `main` | Development branch for the upcoming release |
 
 ## Node Remediation Console
 
