@@ -1055,6 +1055,999 @@ function renderAllJobsPage(jobs) {
   return parts.join("\n");
 }
 
+/** Operators with e2e coverage rows on the E2E Coverage page. */
+const E2E_OPERATOR_ABBR = /** @type {Record<string, string>} */ ({
+  "node-healthcheck-operator": "NHC",
+  "fence-agents-remediation": "FAR",
+  "self-node-remediation": "SNR",
+  "node-maintenance-operator": "NMO",
+  "machine-deletion-remediation": "MDR",
+  "storage-based-remediation": "SBR",
+  "workload-availability-operator": "WAO",
+  "customized-user-remediation": "CUR",
+});
+
+/** Operator column order on the E2E Coverage page. */
+const E2E_OPERATOR_ORDER = [
+  "node-healthcheck-operator",
+  "fence-agents-remediation",
+  "self-node-remediation",
+  "node-maintenance-operator",
+  "machine-deletion-remediation",
+  "storage-based-remediation",
+  "workload-availability-operator",
+  "customized-user-remediation",
+];
+
+/**
+ * Operators expected to cover six branches under CI: `main`, the two newest
+ * `medik8s-*` branches, and the three newest `release-*` branches. SBR, WAO,
+ * and CUR are exempt (shorter release history; tracked as-is).
+ */
+const E2E_CORE_OPERATORS = new Set([
+  "node-healthcheck-operator",
+  "fence-agents-remediation",
+  "self-node-remediation",
+  "node-maintenance-operator",
+  "machine-deletion-remediation",
+]);
+
+/** Lane order used when listing lanes inside cadence cells. */
+const E2E_LANE_ORDER = ["C", "K", "D", "U"];
+
+/** Matrix labels for the rhwa-system-tests lanes. */
+const E2E_LANE_LABELS = /** @type {Record<string, string>} */ ({
+  K: "konflux",
+  D: "disconnected",
+  U: "upstream",
+});
+
+/** Human labels for rhwa-system-tests platform variants. */
+const RHWA_PLATFORM_LABELS = /** @type {Record<string, string>} */ ({
+  K: "konflux",
+  D: "disconnected",
+  U: "upstream",
+  upgrade: "upgrade",
+  other: "default (TLS checks)",
+});
+
+/** Matrix-row order for the lane labels. */
+const RHWA_PLATFORM_LABEL_ORDER = /** @type {Record<string, number>} */ ({
+  connected: 0,
+  konflux: 1,
+  disconnected: 2,
+  upstream: 3,
+  upgrade: 4,
+  s390x: 5,
+  "s390x-fresh-install": 6,
+  "default (TLS checks)": 7,
+  "konflux-disconnected": 9,
+  "upstream-quay": 10,
+});
+
+/**
+ * @typedef {Object} E2eLaneCadence
+ * @property {boolean} daily
+ * @property {boolean} weekly
+ * @property {boolean} pr
+ */
+
+/**
+ * @typedef {Object} E2eBranchCoverage
+ * @property {Set<string>} versions
+ * @property {Map<string, Map<string, E2eLaneCadence>>} laneCadenceByVersion
+ */
+
+/**
+ * Repo branch data collected from GitHub: the branch list, plus the branches
+ * that also run e2e on Kind via GitHub Actions. The plain array shape is
+ * accepted for backwards compatibility.
+ * @typedef {string[] | {branches: string[], kindE2e?: string[]}} E2eRepoBranchData
+ */
+
+/**
+ * @typedef {Object} E2eMatrixEntry
+ * @property {boolean} daily
+ * @property {boolean} weekly
+ * @property {boolean} pr
+ * @property {Set<string>} operators
+ * @property {boolean} planned
+ */
+
+/**
+ * E2e/system-test jobs (including WAO operand installs and TLS checks).
+ * @param {DiscoveredJob} job
+ * @returns {boolean}
+ */
+function isE2eJob(job) {
+  const haystack = `${job.target || ""} ${job.name}`;
+
+  return (
+    /e2e/.test(haystack) || /install-wao/.test(haystack) || /tls/.test(haystack)
+  );
+}
+
+/**
+ * Extract the branch segment from a job name such as
+ * `pull-ci-medik8s-node-healthcheck-operator-medik8s-5.8-5.0-e2e-system-tests-nhc-daily-aws`.
+ * @param {DiscoveredJob} job
+ * @returns {string}
+ */
+function branchFromJobName(job) {
+  const prefix = `-${job.org}-${job.repo}-`;
+  const idx = job.name.indexOf(prefix);
+  let rest = idx >= 0 ? job.name.slice(idx + prefix.length) : job.name;
+  const target = job.target || "";
+
+  if (target && rest.endsWith(`-${target}`)) {
+    rest = rest.slice(0, -target.length - 1);
+  }
+
+  if (job.variant && rest.endsWith(`-${job.variant}`)) {
+    rest = rest.slice(0, -job.variant.length - 1);
+  }
+
+  return rest;
+}
+
+/**
+ * Lane for an e2e job defined in a `medik8s/*` operator config: `K` when the
+ * variant installs Konflux-built images, `U` for upstream upgrade tests,
+ * `C` (connected, source-built) otherwise.
+ * @param {DiscoveredJob} job
+ * @returns {"K" | "C" | "U"}
+ */
+function ownE2ePlatform(job) {
+  if (job.variant.endsWith("-konflux")) {
+    return "K";
+  }
+
+  if (/upstream/.test(`${job.target || ""} ${job.name}`)) {
+    return "U";
+  }
+
+  return "C";
+}
+
+/**
+ * Lane for an e2e job defined in `openshift/rhwa-system-tests`.
+ * @param {string} variant
+ * @returns {"K" | "D" | "U" | "upgrade" | "s390x" | "other"}
+ */
+function rhwaE2ePlatform(variant) {
+  if (variant.endsWith("-konflux")) {
+    return "K";
+  }
+
+  if (variant.endsWith("-disconnected")) {
+    return "D";
+  }
+
+  if (variant.endsWith("-upstream")) {
+    return "U";
+  }
+
+  if (variant.endsWith("-upgrade")) {
+    return "upgrade";
+  }
+
+  if (variant.includes("s390x")) {
+    return "s390x";
+  }
+
+  return "other";
+}
+
+/**
+ * Operators covered by a rhwa-system-tests e2e job, derived from its target.
+ * @param {DiscoveredJob} job
+ * @returns {string[]}
+ */
+function rhwaE2eOperators(job) {
+  const haystack = `${job.target || ""} ${job.name}`;
+
+  if (/interop/i.test(haystack)) {
+    return /\bfar\b/i.test(haystack) && /\bnhc\b/i.test(haystack)
+      ? ["FAR-NHC-interop"]
+      : ["interop"];
+  }
+
+  if (/tls/.test(haystack)) {
+    return ["TLS"];
+  }
+
+  return ["far", "mdr", "nhc", "nmo", "snr", "sbr"]
+    .filter((abbr) => new RegExp(`\\b${abbr}\\b`, "i").test(haystack))
+    .map((abbr) => abbr.toUpperCase());
+}
+
+/**
+ * Branch order on the E2E Coverage page: `main` first, then versioned
+ * branches (`medik8s-X.Y` and `release-X.Y`) by version descending
+ * (e.g. medik8s-5.9, medik8s-5.8, release-0.12, release-0.11, release-0.10),
+ * then anything else ascending.
+ * @param {string} left
+ * @param {string} right
+ * @returns {number}
+ */
+function compareE2eBranches(left, right) {
+  const versionOf = (/** @type {string} */ branch) =>
+    branch.match(/^(?:medik8s|release)-(\d+)\.(\d+)$/);
+  const leftMatch = versionOf(left);
+  const rightMatch = versionOf(right);
+
+  if (leftMatch && rightMatch) {
+    return compareVersionsDesc(
+      `${leftMatch[1]}.${leftMatch[2]}`,
+      `${rightMatch[1]}.${rightMatch[2]}`,
+    );
+  }
+
+  const rank = (/** @type {string} */ branch) => {
+    if (branch === "main") {
+      return 0;
+    }
+
+    return versionOf(branch) ? 1 : 2;
+  };
+
+  const leftRank = rank(left);
+  const rightRank = rank(right);
+  if (leftRank !== rightRank) {
+    return leftRank - rightRank;
+  }
+
+  return left.localeCompare(right);
+}
+
+/**
+ * Compare OCP version strings oldest first.
+ * @param {string} left
+ * @param {string} right
+ * @returns {number}
+ */
+function compareVersionsAsc(left, right) {
+  return compareVersionsDesc(right, left);
+}
+
+/**
+ * Render the E2E Coverage wiki page. Each e2e test runs in exactly one lane
+ * — connected (source-built), konflux, disconnected, or upstream — so the
+ * per-branch cadence cells list the lanes that deliver each cadence, and the
+ * lane matrix shows daily/weekly/PR coverage per lane and OCP version. When
+ * `branchesByRepo` is provided, core operators also list expected branches
+ * that have no CI jobs at all (all-❌ rows).
+ * @param {DiscoveredJob[]} jobs
+ * @param {{branchesByRepo?: Record<string, E2eRepoBranchData>}} [options]
+ * @returns {string}
+ */
+function renderE2ECoveragePage(jobs, options = {}) {
+  const branchesByRepo = options.branchesByRepo;
+  /**
+   * Repo branch data per operator: `branches` plus `kindE2e` (branches that
+   * also run e2e on Kind via GitHub Actions). Accepts both the legacy array
+   * shape and the object shape produced by the workflow.
+   * @type {Map<string, {branches: string[], kindE2e: Set<string>}>}
+   */
+  const repoBranchData = new Map();
+  if (branchesByRepo) {
+    for (const component of E2E_OPERATOR_ORDER) {
+      const data = branchesByRepo[component];
+      if (Array.isArray(data)) {
+        repoBranchData.set(component, { branches: data, kindE2e: new Set() });
+        continue;
+      }
+
+      if (data && Array.isArray(data.branches)) {
+        repoBranchData.set(component, {
+          branches: data.branches,
+          kindE2e: new Set(Array.isArray(data.kindE2e) ? data.kindE2e : []),
+        });
+      }
+    }
+  }
+  /** @type {Map<string, Map<string, E2eBranchCoverage>>} */
+  const own = new Map();
+  /** version -> lane label -> matrix entry */
+  const matrix = /** @type {Map<string, Map<string, E2eMatrixEntry>>} */ (
+    new Map()
+  );
+  /** @type {Set<string>} */
+  const allVersions = new Set();
+  let ownConnectedWeekly = false;
+  let autoE2ePresubmit = false;
+
+  /**
+   * @param {string} version
+   * @param {string} label
+   * @returns {E2eMatrixEntry}
+   */
+  const matrixEntry = (version, label) => {
+    let byLabel = matrix.get(version);
+    if (!byLabel) {
+      byLabel = new Map();
+      matrix.set(version, byLabel);
+    }
+
+    let entry = byLabel.get(label);
+    if (!entry) {
+      entry = {
+        daily: false,
+        weekly: false,
+        pr: false,
+        operators: new Set(),
+        planned: false,
+      };
+      byLabel.set(label, entry);
+    }
+
+    return entry;
+  };
+
+  /**
+   * @param {E2eMatrixEntry} entry
+   * @param {DiscoveredJob} job
+   */
+  const recordCadence = (entry, job) => {
+    if (job.type === "periodic") {
+      if (job.scheduleClass === "daily") {
+        entry.daily = true;
+      } else if (job.scheduleClass === "weekly") {
+        entry.weekly = true;
+      }
+    } else {
+      entry.pr = true;
+    }
+  };
+
+  for (const job of jobs) {
+    if (!isE2eJob(job) || isBuildJob(job)) {
+      continue;
+    }
+
+    if (job.repo === "rhwa-system-tests") {
+      const version = versionFromVariant(job.variant);
+      const platform = rhwaE2ePlatform(job.variant);
+      const label =
+        platform in RHWA_PLATFORM_LABELS
+          ? RHWA_PLATFORM_LABELS[platform]
+          : job.variant.slice(job.variant.indexOf("-") + 1);
+      const entry = matrixEntry(version, label);
+      recordCadence(entry, job);
+      for (const operator of rhwaE2eOperators(job)) {
+        entry.operators.add(operator);
+      }
+
+      continue;
+    }
+
+    const abbr = E2E_OPERATOR_ABBR[job.component];
+    if (!abbr) {
+      continue;
+    }
+
+    const branch = job.branch || branchFromJobName(job);
+    if (!branch) {
+      console.warn(`warning: cannot parse branch from ${job.name}`);
+      continue;
+    }
+
+    const version = versionFromVariant(job.variant);
+    allVersions.add(version);
+
+    let byBranch = own.get(job.component);
+    if (!byBranch) {
+      byBranch = new Map();
+      own.set(job.component, byBranch);
+    }
+
+    let coverage = byBranch.get(branch);
+    if (!coverage) {
+      coverage = { versions: new Set(), laneCadenceByVersion: new Map() };
+      byBranch.set(branch, coverage);
+    }
+
+    coverage.versions.add(version);
+    let laneCadence = coverage.laneCadenceByVersion.get(version);
+    if (!laneCadence) {
+      laneCadence = new Map();
+      coverage.laneCadenceByVersion.set(version, laneCadence);
+    }
+
+    const lane = ownE2ePlatform(job);
+    let cadence = laneCadence.get(lane);
+    if (!cadence) {
+      cadence = { daily: false, weekly: false, pr: false };
+      laneCadence.set(lane, cadence);
+    }
+
+    if (job.type === "periodic") {
+      if (job.scheduleClass === "weekly") {
+        cadence.weekly = true;
+        if (lane === "C") {
+          ownConnectedWeekly = true;
+        }
+      } else if (job.scheduleClass === "daily") {
+        cadence.daily = true;
+      }
+    } else {
+      cadence.pr = true;
+      if (job.alwaysRun) {
+        autoE2ePresubmit = true;
+      }
+    }
+
+    if (lane === "C") {
+      const entry = matrixEntry(version, "connected");
+      recordCadence(entry, job);
+      entry.operators.add(abbr);
+    }
+  }
+
+  /**
+   * Matrix entry when a rhwa-system-tests lane covers an operator.
+   * @param {string} version
+   * @param {"K" | "D" | "U"} lane
+   * @param {string} abbr
+   * @returns {E2eMatrixEntry | null}
+   */
+  const rhwaLaneEntry = (version, lane, abbr) => {
+    const entry = matrix.get(version)?.get(E2E_LANE_LABELS[lane]);
+    if (!entry) {
+      return null;
+    }
+
+    return entry.operators.has(abbr) ||
+      (entry.operators.has("FAR-NHC-interop") &&
+        (abbr === "FAR" || abbr === "NHC"))
+      ? entry
+      : null;
+  };
+
+  /**
+   * Expected branches per core operator: `main`, the two newest `medik8s-*`,
+   * and the three newest `release-*` branches that exist on GitHub. Branches
+   * among them that lack CI jobs are rendered as all-❌ rows and warned.
+   * @type {{abbr: string, branch: string}[]}
+   */
+  const ciMissingBranches = [];
+  /** component -> its two oldest of the three newest `release-*` branches. */
+  const legacyBranches = /** @type {Map<string, Set<string>>} */ (new Map());
+  if (branchesByRepo) {
+    for (const component of E2E_OPERATOR_ORDER) {
+      if (!E2E_CORE_OPERATORS.has(component)) {
+        continue;
+      }
+
+      const repoData = repoBranchData.get(component);
+      if (!repoData || !repoData.branches.includes("main")) {
+        continue;
+      }
+
+      const allBranches = repoData.branches;
+
+      const versionOf = (/** @type {string} */ branch) =>
+        branch.match(/^(?:medik8s|release)-(\d+)\.(\d+)$/);
+      const versionedBranches = allBranches.filter((branch) =>
+        Boolean(versionOf(branch)),
+      );
+      const medik8sBranches = versionedBranches
+        .filter((branch) => branch.startsWith("medik8s-"))
+        .sort((left, right) => {
+          const leftMatch = /** @type {RegExpMatchArray} */ (versionOf(left));
+          const rightMatch = /** @type {RegExpMatchArray} */ (versionOf(right));
+          return compareVersionsDesc(
+            `${leftMatch[1]}.${leftMatch[2]}`,
+            `${rightMatch[1]}.${rightMatch[2]}`,
+          );
+        })
+        .slice(0, 2);
+      const releaseBranches = versionedBranches
+        .filter((branch) => branch.startsWith("release-"))
+        .sort((left, right) => {
+          const leftMatch = /** @type {RegExpMatchArray} */ (versionOf(left));
+          const rightMatch = /** @type {RegExpMatchArray} */ (versionOf(right));
+          return compareVersionsDesc(
+            `${leftMatch[1]}.${leftMatch[2]}`,
+            `${rightMatch[1]}.${rightMatch[2]}`,
+          );
+        })
+        .slice(0, 3);
+
+      const expected = new Set([
+        "main",
+        ...medik8sBranches,
+        ...releaseBranches,
+      ]);
+      legacyBranches.set(component, new Set(releaseBranches.slice(1)));
+
+      let byBranch = own.get(component);
+      if (!byBranch) {
+        byBranch = new Map();
+        own.set(component, byBranch);
+      }
+
+      for (const branch of expected) {
+        if (byBranch.has(branch)) {
+          continue;
+        }
+
+        byBranch.set(branch, {
+          versions: new Set(),
+          laneCadenceByVersion: new Map(),
+        });
+        ciMissingBranches.push({
+          abbr: E2E_OPERATOR_ABBR[component],
+          branch,
+        });
+      }
+    }
+  }
+
+  const newestVersion = [...allVersions].sort(compareVersionsDesc)[0];
+  /** @type {string[]} */
+  const warnings = [];
+
+  const hasRhwaLane = (/** @type {string} */ version) =>
+    ["konflux", "disconnected", "upstream"].some((label) => {
+      const entry = matrix.get(version)?.get(label);
+
+      return Boolean(entry && !entry.planned);
+    });
+
+  /**
+   * Missing rhwa-system-tests lanes at the newest OCP version under test are
+   * rendered as planned rows carrying the updated lane names: new variants
+   * adopt them from this version onward, existing variants keep their names
+   * and job history.
+   */
+  if (newestVersion && !hasRhwaLane(newestVersion)) {
+    const plannedLanes = /** @type {[string, string][]} */ ([
+      ["konflux", "konflux"],
+      ["disconnected", "konflux-disconnected"],
+      ["upstream", "upstream-quay"],
+    ]);
+    let byLabel = matrix.get(newestVersion);
+    if (!byLabel) {
+      byLabel = new Map();
+      matrix.set(newestVersion, byLabel);
+    }
+
+    for (const [existingLabel, updatedLabel] of plannedLanes) {
+      if (byLabel.has(existingLabel)) {
+        continue;
+      }
+
+      byLabel.set(updatedLabel, {
+        daily: false,
+        weekly: false,
+        pr: false,
+        operators: new Set(),
+        planned: true,
+      });
+    }
+  }
+
+  if (newestVersion && !hasRhwaLane(newestVersion)) {
+    const branchesAtNewest = new Set();
+    for (const byBranch of own.values()) {
+      for (const [branch, coverage] of byBranch) {
+        if (coverage.versions.has(newestVersion)) {
+          branchesAtNewest.add(branch);
+        }
+      }
+    }
+
+    warnings.push(
+      `**OCP ${newestVersion} (\`${[...branchesAtNewest].sort().join("`, `")}\` branches) has connected coverage only** — no konflux, disconnected, or upstream e2e exists at ${newestVersion} yet (\`rhwa-system-tests\` has no ${newestVersion} variants). The planned ${newestVersion} lanes: \`konflux\`, \`konflux-disconnected\`, \`upstream-quay\`.`,
+    );
+
+    const konfluxAtNewest = matrix.get(newestVersion)?.get("konflux");
+    if (!konfluxAtNewest || konfluxAtNewest.planned) {
+      warnings.push(
+        `**No Konflux builds are available for OCP ${newestVersion} and above yet** — no konflux lane (\`konflux\` or \`konflux-disconnected\`) can run there; the planned konflux variants are blocked until builds for ${newestVersion} exist.`,
+      );
+    }
+  }
+
+  if (!ownConnectedWeekly) {
+    warnings.push(
+      "**No connected (operator-repo) weekly e2e exists** — weekly cadence is only reached via konflux, disconnected, upgrade, or TLS periodics.",
+    );
+  }
+
+  if (!autoE2ePresubmit) {
+    warnings.push(
+      "**No e2e PR job runs automatically** — every e2e presubmit in both trees has `always_run: false` (manual `/test` trigger only).",
+    );
+  }
+
+  const noPrBranches = /** @type {Map<string, string[]>} */ (new Map());
+  for (const [component, byBranch] of own) {
+    for (const [branch, coverage] of byBranch) {
+      const hasPr = [...coverage.laneCadenceByVersion.values()].some(
+        (laneCadence) =>
+          [...laneCadence.values()].some((cadence) => cadence.pr),
+      );
+      if (!hasPr && coverage.versions.size > 0) {
+        const list = noPrBranches.get(branch) || [];
+        list.push(E2E_OPERATOR_ABBR[component]);
+        noPrBranches.set(branch, list);
+      }
+    }
+  }
+
+  if (noPrBranches.size > 0) {
+    const rendered = [...noPrBranches.entries()]
+      .sort(([left], [right]) => compareE2eBranches(left, right))
+      .map(([branch, abbrs]) => `\`${branch}\` (${abbrs.sort().join(", ")})`);
+    warnings.push(
+      `**No PR e2e at all on**: ${rendered.join(", ")} — PR e2e on operator code exists on \`main\` (plus manual \`openshift-e2e\` on \`release-0.x\`) only.`,
+    );
+  }
+
+  if (ciMissingBranches.length > 0) {
+    const rendered = ciMissingBranches.map(
+      (entry) => `${entry.abbr} \`${entry.branch}\``,
+    );
+    warnings.push(
+      `**Branches without any Prow CI jobs**: ${rendered.join(", ")} — core operators are expected to cover \`main\`, the two newest \`medik8s-*\`, and the three newest \`release-*\` branches.`,
+    );
+  }
+
+  const noKonflux = [...allVersions]
+    .filter((version) => {
+      const konfluxEntry = matrix.get(version)?.get("konflux");
+      const disconnectedEntry = matrix.get(version)?.get("disconnected");
+      if (
+        (konfluxEntry && !konfluxEntry.planned) ||
+        (disconnectedEntry && !disconnectedEntry.planned)
+      ) {
+        return false;
+      }
+
+      for (const byBranch of own.values()) {
+        for (const coverage of byBranch.values()) {
+          if (coverage.laneCadenceByVersion.get(version)?.has("K")) {
+            return false;
+          }
+        }
+      }
+
+      return true;
+    })
+    .sort(compareVersionsAsc);
+  if (noKonflux.length > 0) {
+    warnings.push(
+      `**OCP versions under test with no konflux e2e (connected or disconnected)**: ${noKonflux.join(", ")}.`,
+    );
+  }
+
+  const disconnectedOperators = new Set();
+  for (const byLabel of matrix.values()) {
+    const entry = byLabel.get("disconnected");
+    if (!entry) {
+      continue;
+    }
+
+    for (const operator of entry.operators) {
+      disconnectedOperators.add(operator);
+      if (operator === "FAR-NHC-interop") {
+        disconnectedOperators.add("FAR");
+        disconnectedOperators.add("NHC");
+      }
+    }
+  }
+
+  const missingDisconnected = E2E_OPERATOR_ORDER.map(
+    (component) => E2E_OPERATOR_ABBR[component],
+  ).filter((abbr) => !disconnectedOperators.has(abbr));
+  if (missingDisconnected.length > 0) {
+    warnings.push(
+      `**Operators absent from every disconnected e2e set**: ${missingDisconnected.join(", ")}.`,
+    );
+  }
+
+  const connectedOnly = [];
+  for (const component of E2E_OPERATOR_ORDER) {
+    const byBranch = own.get(component);
+    if (!byBranch) {
+      continue;
+    }
+
+    const abbr = E2E_OPERATOR_ABBR[component];
+    let onlyConnected = true;
+    let anyCoverage = false;
+    for (const coverage of byBranch.values()) {
+      for (const [version, laneCadence] of coverage.laneCadenceByVersion) {
+        anyCoverage = true;
+        for (const lane of laneCadence.keys()) {
+          if (lane !== "C") {
+            onlyConnected = false;
+          }
+        }
+
+        for (const lane of ["K", "D", "U"]) {
+          if (rhwaLaneEntry(version, /** @type {"K"|"D"|"U"} */ (lane), abbr)) {
+            onlyConnected = false;
+          }
+        }
+      }
+    }
+
+    if (anyCoverage && onlyConnected) {
+      connectedOnly.push(abbr);
+    }
+  }
+
+  if (connectedOnly.length > 0) {
+    warnings.push(
+      `**Operators with connected-only e2e coverage on every branch**: ${connectedOnly.join(", ")}.`,
+    );
+  }
+
+  const laggingMain = [];
+  for (const component of E2E_OPERATOR_ORDER) {
+    const byBranch = own.get(component);
+    const coverage = byBranch?.get("main");
+    if (!coverage || coverage.versions.size === 0) {
+      continue;
+    }
+
+    const mainMax = [...coverage.versions].sort(compareVersionsDesc)[0];
+    if (newestVersion && mainMax !== newestVersion) {
+      laggingMain.push(
+        `${E2E_OPERATOR_ABBR[component]} (\`main\` → OCP ${mainMax})`,
+      );
+    }
+  }
+
+  if (laggingMain.length > 0) {
+    warnings.push(
+      `**\`main\` branches lag the newest OCP version under test (${newestVersion})**: ${laggingMain.join(", ")} — per \`new-ocp-version.sh\` intent, \`main\` should track the newest version.`,
+    );
+  }
+
+  const cadenceKeys = /** @type {("weekly" | "daily" | "pr")[]} */ ([
+    "weekly",
+    "daily",
+    "pr",
+  ]);
+  /** @type {string[]} */
+  const parts = [
+    "<!-- AUTO-GENERATED: Do not edit; overwritten by the wiki-ci-status workflow. -->",
+    "# E2E Coverage",
+    "",
+    "Simplified view of RHWA e2e coverage per operator branch and OCP version, derived from `openshift/release` job definitions. Generated daily by the `wiki-ci-status` workflow.",
+    "",
+    "## Lanes",
+    "",
+    "Every e2e test runs in exactly one lane: a content source paired with a cluster environment. Each cadence cell below lists the lane tags that deliver it.",
+    "",
+    "| Lane | Updated name | Tag | Operator under test | Cluster | Validates |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| connected | connected | `C` | built from branch source inside the job, pushed to ttl.sh; peers from upstream community bundles | connected | unreleased branch and PR code |",
+    "| konflux | konflux | `K` | Konflux-built product images via the FBC catalog | connected | the shippable artifact |",
+    "| disconnected | konflux-disconnected | `D` | the same Konflux-built product images, mirrored in | air-gapped (IDMS) | air-gapped install and operation |",
+    "| upstream | upstream-quay | `U` | community releases from quay.io/medik8s | connected | the community artifact |",
+    "",
+    "Lane names match the ci-operator variant suffixes; the updated names make the shared Konflux content and the cluster environment explicit. The `disconnected` and `upstream` lanes get updated names for new variants; `connected` and `konflux` keep theirs. Existing variants keep their names and job history. `\\*` marks lanes that run from `openshift/rhwa-system-tests` against released/Konflux/upstream content rather than the branch source. ❌ means no test at all. PR tests are always manual-trigger (`always_run: false`, `/test`).",
+    "",
+    "## Operator branches",
+    "",
+    "| Operator | Branch | OCP | E2E Weekly | E2E Daily | E2E PR |",
+    "| --- | --- | --- | --- | --- | --- |",
+  ];
+
+  for (const component of E2E_OPERATOR_ORDER) {
+    const byBranch = own.get(component);
+    if (!byBranch) {
+      continue;
+    }
+
+    const abbr = E2E_OPERATOR_ABBR[component];
+    const branches = [...byBranch.keys()].sort(compareE2eBranches);
+    let firstRow = true;
+
+    for (const branch of branches) {
+      const coverage = byBranch.get(branch);
+      if (!coverage) {
+        continue;
+      }
+
+      const legacyMark = legacyBranches.get(component)?.has(branch)
+        ? " (legacy)"
+        : "";
+      const kindMark = repoBranchData.get(component)?.kindE2e.has(branch)
+        ? " (kind)"
+        : "";
+      const versions = [...coverage.versions].sort(compareVersionsAsc);
+      if (versions.length === 0) {
+        parts.push(
+          `| ${firstRow ? COMPONENT_TITLES[component] : "〃"} | ${branch}${legacyMark}${kindMark} | — | ❌ | ❌ | ❌ |`,
+        );
+        firstRow = false;
+        continue;
+      }
+
+      /** @type {{versions: string[], cells: string[]}[]} */
+      const groups = [];
+      for (const version of versions) {
+        const cells = cadenceKeys.map((cadence) => {
+          /** @type {string[]} */
+          const lanes = [];
+          for (const lane of E2E_LANE_ORDER) {
+            const ownCadence = coverage.laneCadenceByVersion
+              .get(version)
+              ?.get(lane);
+            if (ownCadence && ownCadence[cadence]) {
+              lanes.push(lane);
+              continue;
+            }
+
+            const rhwaEntry =
+              lane === "C"
+                ? null
+                : rhwaLaneEntry(
+                    version,
+                    /** @type {"K" | "D" | "U"} */ (lane),
+                    abbr,
+                  );
+            if (rhwaEntry && rhwaEntry[cadence]) {
+              lanes.push(`${lane}\\*`);
+            }
+          }
+
+          return lanes.length > 0 ? lanes.join(" ") : "❌";
+        });
+
+        const last = groups[groups.length - 1];
+        if (last && last.cells.join("\u0000") === cells.join("\u0000")) {
+          last.versions.push(version);
+        } else {
+          groups.push({ versions: [version], cells });
+        }
+      }
+
+      for (const group of groups) {
+        parts.push(
+          `| ${firstRow ? COMPONENT_TITLES[component] : "〃"} | ${branch}${legacyMark}${kindMark} | ${group.versions.join(", ")} | ${group.cells.join(" | ")} |`,
+        );
+        firstRow = false;
+      }
+    }
+  }
+
+  if (legacyBranches.size > 0) {
+    parts.push(
+      "",
+      "**(legacy)** Runs the operator repository's own legacy e2e tests rather than the shared `openshift/rhwa-system-tests` suite: rhwa-system-tests lives on `main` and tracks current content, so it is not intended to cover the two oldest `release-*` branches per core operator. SBR and WAO use the shared tests on all of their branches.",
+    );
+  }
+
+  let anyKindE2e = false;
+  for (const repoData of repoBranchData.values()) {
+    if (repoData.kindE2e.size > 0) {
+      anyKindE2e = true;
+      break;
+    }
+  }
+
+  if (anyKindE2e) {
+    parts.push(
+      "",
+      "**(kind)** Also runs e2e on **Kind** via GitHub Actions (`kind-e2e.yaml`), in addition to the Prow lanes: per-PR and per-push, built from source on a Kind cluster (`hack/local-run.sh` reproduces it locally).",
+    );
+  }
+
+  parts.push(
+    "",
+    "## Lane matrix by OCP version",
+    "",
+    "One row per OCP version; each cadence column lists the lanes that deliver it — `C`/`K`/`D`/`U` as defined in Lanes, plus `upgrade`, `s390x`, `s390x-fresh-install`, and `TLS`, annotated with operators when a lane covers only a few.",
+    "",
+    "| OCP | E2E Weekly | E2E Daily | E2E PR | Planned lanes | Operators covered |",
+    "| --- | --- | --- | --- | --- | --- |",
+  );
+
+  /**
+   * Compact lane tag for a matrix cell: `C`/`K`/`D`/`U` for the four lanes,
+   * `TLS` for cluster TLS checks, otherwise the label. Any lane is annotated
+   * with its operators when it covers only a few.
+   * @param {string} label
+   * @param {E2eMatrixEntry} entry
+   * @returns {string}
+   */
+  const matrixLaneTag = (label, entry) => {
+    if (label === "default (TLS checks)") {
+      return "TLS";
+    }
+
+    const tag =
+      label === "connected"
+        ? "C"
+        : label === "konflux"
+          ? "K"
+          : label === "disconnected"
+            ? "D"
+            : label === "upstream"
+              ? "U"
+              : label;
+
+    if (entry.operators.size > 0 && entry.operators.size <= 3) {
+      return `${tag} (${[...entry.operators].sort().join(" ")})`;
+    }
+
+    return tag;
+  };
+
+  for (const version of [...matrix.keys()].sort(compareVersionsAsc)) {
+    const byLabel = matrix.get(version);
+    if (!byLabel) {
+      continue;
+    }
+
+    const labels = [...byLabel.keys()].sort(
+      (left, right) =>
+        (RHWA_PLATFORM_LABEL_ORDER[left] ?? 9) -
+          (RHWA_PLATFORM_LABEL_ORDER[right] ?? 9) || left.localeCompare(right),
+    );
+
+    const cadenceCells = cadenceKeys.map((cadence) => {
+      /** @type {string[]} */
+      const lanes = [];
+      for (const label of labels) {
+        const entry = byLabel.get(label);
+        if (!entry || entry.planned || !entry[cadence]) {
+          continue;
+        }
+
+        lanes.push(matrixLaneTag(label, entry));
+      }
+
+      return lanes.length > 0 ? lanes.join(" ") : "—";
+    });
+
+    /** @type {string[]} */
+    const plannedList = [];
+    for (const label of labels) {
+      const entry = byLabel.get(label);
+      if (entry && entry.planned) {
+        plannedList.push(label);
+      }
+    }
+
+    const operatorCell = [
+      ...new Set(
+        labels.flatMap((label) => {
+          const entry = byLabel.get(label);
+          return entry && !entry.planned ? [...entry.operators] : [];
+        }),
+      ),
+    ]
+      .filter((operator) => operator !== "TLS")
+      .sort()
+      .join(", ");
+
+    parts.push(
+      `| ${version} | ${cadenceCells.join(" | ")} | ${plannedList.length > 0 ? plannedList.join(", ") : "—"} | ${operatorCell || "—"} |`,
+    );
+  }
+
+  parts.push("", "## ⚠️ Coverage warnings", "");
+  if (warnings.length === 0) {
+    parts.push("_None._", "");
+  } else {
+    for (const warning of warnings) {
+      parts.push(`- ⚠️ ${warning}`);
+    }
+
+    parts.push("");
+  }
+
+  return parts.join("\n");
+}
+
 /**
  * Insert or replace the Home auto-generated daily block.
  * @param {string} pageContent
@@ -1081,7 +2074,7 @@ function applyDailyAutoBlock(pageContent, sectionBody) {
 /**
  * @param {string} wikiDir
  * @param {DiscoveredJob[]} jobs
- * @param {{dryRun?: boolean}} [options]
+ * @param {{dryRun?: boolean, branchesByRepo?: Record<string, E2eRepoBranchData>}} [options]
  * @returns {{changed: string[], skipped: string[]}}
  */
 function updateWiki(wikiDir, jobs, options = {}) {
@@ -1090,6 +2083,7 @@ function updateWiki(wikiDir, jobs, options = {}) {
   const weeklyPath = path.join(wikiDir, "Weekly-CI-Status.md");
   const candidatesPath = path.join(wikiDir, "Candidates.md");
   const allJobsPath = path.join(wikiDir, "All-Jobs.md");
+  const e2eCoveragePath = path.join(wikiDir, "E2E-Coverage.md");
 
   const homeExisting = fs.existsSync(homePath)
     ? fs.readFileSync(homePath, "utf8")
@@ -1098,6 +2092,9 @@ function updateWiki(wikiDir, jobs, options = {}) {
   const weeklyNext = renderWeeklyPage(jobs);
   const candidatesNext = renderCandidatesPage(jobs);
   const allJobsNext = renderAllJobsPage(jobs);
+  const e2eCoverageNext = renderE2ECoveragePage(jobs, {
+    branchesByRepo: options.branchesByRepo,
+  });
 
   /** @type {{path: string, next: string}[]} */
   const targets = [
@@ -1105,6 +2102,7 @@ function updateWiki(wikiDir, jobs, options = {}) {
     { path: weeklyPath, next: weeklyNext },
     { path: candidatesPath, next: candidatesNext },
     { path: allJobsPath, next: allJobsNext },
+    { path: e2eCoveragePath, next: e2eCoverageNext },
   ];
 
   /** @type {string[]} */
@@ -1132,7 +2130,7 @@ function updateWiki(wikiDir, jobs, options = {}) {
 
 /**
  * @param {string[]} argv
- * @returns {{releaseDir: string, wikiDir: string, dryRun: boolean}}
+ * @returns {{releaseDir: string, wikiDir: string, dryRun: boolean, branchesFile?: string}}
  */
 function parseArgs(argv) {
   /** @type {Record<string, string | boolean>} */
@@ -1143,6 +2141,8 @@ function parseArgs(argv) {
       args.releaseDir = argv[++idx];
     } else if (arg === "--wiki-dir") {
       args.wikiDir = argv[++idx];
+    } else if (arg === "--branches-file") {
+      args.branchesFile = argv[++idx];
     } else if (arg === "--dry-run") {
       args.dryRun = true;
     } else if (arg === "--help" || arg === "-h") {
@@ -1154,7 +2154,7 @@ function parseArgs(argv) {
 
   if (args.help) {
     console.log(
-      "Usage: node scripts/wiki-ci-status.cjs --release-dir DIR --wiki-dir DIR [--dry-run]",
+      "Usage: node scripts/wiki-ci-status.cjs --release-dir DIR --wiki-dir DIR [--branches-file FILE] [--dry-run]",
     );
     process.exit(0);
   }
@@ -1171,6 +2171,10 @@ function parseArgs(argv) {
     releaseDir: path.resolve(args.releaseDir),
     wikiDir: path.resolve(args.wikiDir),
     dryRun: Boolean(args.dryRun),
+    branchesFile:
+      typeof args.branchesFile === "string" && args.branchesFile
+        ? path.resolve(args.branchesFile)
+        : undefined,
   };
 }
 
@@ -1179,7 +2183,7 @@ function parseArgs(argv) {
  * @returns {void}
  */
 function main(argv = process.argv.slice(2)) {
-  const { releaseDir, wikiDir, dryRun } = parseArgs(argv);
+  const { releaseDir, wikiDir, dryRun, branchesFile } = parseArgs(argv);
   if (!fs.existsSync(releaseDir)) {
     throw new Error(`release dir not found: ${releaseDir}`);
   }
@@ -1188,10 +2192,23 @@ function main(argv = process.argv.slice(2)) {
     throw new Error(`wiki dir not found: ${wikiDir}`);
   }
 
+  /** @type {Record<string, import("./wiki-ci-status.cjs").E2eRepoBranchData> | undefined} */
+  let branchesByRepo;
+  if (branchesFile) {
+    if (!fs.existsSync(branchesFile)) {
+      throw new Error(`branches file not found: ${branchesFile}`);
+    }
+
+    branchesByRepo = JSON.parse(fs.readFileSync(branchesFile, "utf8"));
+  }
+
   const jobs = loadAllJobs(releaseDir);
   console.log(`discovered ${jobs.length} jobs from ${releaseDir}`);
 
-  const { changed, skipped } = updateWiki(wikiDir, jobs, { dryRun });
+  const { changed, skipped } = updateWiki(wikiDir, jobs, {
+    dryRun,
+    branchesByRepo,
+  });
   if (changed.length === 0) {
     console.log("no wiki changes");
   } else if (dryRun) {
@@ -1218,10 +2235,13 @@ module.exports = {
   isCandidatesPageJob,
   allJobsCategory,
   isBuildJob,
+  isE2eJob,
+  branchFromJobName,
   versionFromVariant,
   variantDisplayName,
   jobBucket,
   compareVersionsDesc,
+  compareE2eBranches,
   groupByVersionVariant,
   discoverJobFiles,
   parseJobFile,
@@ -1230,6 +2250,7 @@ module.exports = {
   renderWeeklyPage,
   renderCandidatesPage,
   renderAllJobsPage,
+  renderE2ECoveragePage,
   applyDailyAutoBlock,
   updateWiki,
   parseArgs,
