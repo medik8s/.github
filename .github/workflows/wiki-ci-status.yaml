@@ -58,12 +58,36 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Collect operator branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          branches_file="${GITHUB_WORKSPACE}/branches.json"
+          printf '{\n' > "${branches_file}"
+          sep=""
+          for repo in node-healthcheck-operator fence-agents-remediation self-node-remediation node-maintenance-operator machine-deletion-remediation storage-based-remediation workload-availability-operator customized-user-remediation; do
+            echo "collecting branches for ${repo}" >&2
+            names=$(gh api --paginate "repos/medik8s/${repo}/branches?per_page=100" --jq '.[].name')
+            branches_json=$(printf '%s\n' "${names}" | jq -R -s 'split("\n")[:-1]')
+            kind_json=$(printf '%s\n' "${names}" | while IFS= read -r branch; do
+              [ -z "${branch}" ] && continue
+              if gh api "repos/medik8s/${repo}/contents/.github/workflows?ref=${branch}" --jq '.[].name' 2>/dev/null | grep -qx 'kind-e2e.yaml'; then
+                printf '%s\n' "${branch}"
+              fi
+            done | jq -R -s 'split("\n")[:-1]')
+            printf '%s  "%s": {"branches": %s, "kindE2e": %s}\n' "${sep}" "${repo}" "${branches_json}" "${kind_json}" >> "${branches_file}"
+            sep=","
+          done
+          printf '}\n' >> "${branches_file}"
+
       - name: Generate wiki pages
         id: generate
         run: |
           node scripts/wiki-ci-status.cjs \
             --release-dir "${GITHUB_WORKSPACE}/release" \
-            --wiki-dir "${GITHUB_WORKSPACE}/wiki"
+            --wiki-dir "${GITHUB_WORKSPACE}/wiki" \
+            --branches-file "${GITHUB_WORKSPACE}/branches.json"
 
       - name: Commit and push wiki changes
         working-directory: wiki
@@ -77,7 +101,7 @@ jobs:
 
           git config user.name "medik8s-wiki-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Home.md Weekly-CI-Status.md Candidates.md All-Jobs.md
+          git add Home.md Weekly-CI-Status.md Candidates.md All-Jobs.md E2E-Coverage.md
           git commit -m "ci: refresh CI status wiki pages from openshift/release"
           DEFAULT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
           git push "https://x-access-token:${WIKI_TOKEN}@github.com/medik8s/.github.wiki.git" "HEAD:${DEFAULT_BRANCH}"

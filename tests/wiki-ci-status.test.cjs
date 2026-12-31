@@ -14,7 +14,10 @@ const {
   renderWeeklyPage,
   renderCandidatesPage,
   renderAllJobsPage,
+  renderE2ECoveragePage,
   isBuildJob,
+  isE2eJob,
+  branchFromJobName,
   discoverJobFiles,
   loadAllJobs,
   updateWiki,
@@ -282,6 +285,7 @@ test("updateWiki is idempotent and skips unchanged files", () => {
     assert.deepEqual(first.changed.sort(), [
       "All-Jobs.md",
       "Candidates.md",
+      "E2E-Coverage.md",
       "Home.md",
       "Weekly-CI-Status.md",
     ]);
@@ -296,6 +300,7 @@ test("updateWiki is idempotent and skips unchanged files", () => {
     assert.deepEqual(second.skipped.sort(), [
       "All-Jobs.md",
       "Candidates.md",
+      "E2E-Coverage.md",
       "Home.md",
       "Weekly-CI-Status.md",
     ]);
@@ -409,6 +414,247 @@ test("renderAllJobsPage omits build presubmits but keeps test presubmits", () =>
   assert.doesNotMatch(page, /main-5\.0-images/);
   assert.doesNotMatch(page, /ci-bundle-my-bundle/);
   assert.doesNotMatch(page, /main-5\.0-ci-index/);
+});
+
+test("branchFromJobName extracts the branch segment", () => {
+  assert.equal(
+    branchFromJobName({
+      name: "pull-ci-medik8s-node-healthcheck-operator-main-5.0-e2e-system-tests-nhc-pr-aws",
+      type: "presubmit",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      target: "e2e-system-tests-nhc-pr-aws",
+      sourceFile: "x",
+    }),
+    "main",
+  );
+  assert.equal(
+    branchFromJobName({
+      name: "periodic-ci-medik8s-node-healthcheck-operator-medik8s-5.8-5.0-e2e-system-tests-nhc-daily-aws",
+      type: "periodic",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      target: "e2e-system-tests-nhc-daily-aws",
+      sourceFile: "x",
+    }),
+    "medik8s-5.8",
+  );
+});
+
+test("compareE2eBranches orders main first, then versions descending", () => {
+  const { compareE2eBranches } = require("../scripts/wiki-ci-status.cjs");
+  const branches = [
+    "release-0.10",
+    "medik8s-5.8",
+    "release-0.12",
+    "main",
+    "release-0.11",
+    "medik8s-5.9",
+  ];
+  assert.deepEqual(branches.sort(compareE2eBranches), [
+    "main",
+    "medik8s-5.9",
+    "medik8s-5.8",
+    "release-0.12",
+    "release-0.11",
+    "release-0.10",
+  ]);
+});
+
+test("renderE2ECoveragePage renders lane cells, missing branches, and warnings", () => {
+  /** @type {import('../scripts/wiki-ci-status.cjs').DiscoveredJob[]} */
+  const jobs = [
+    {
+      name: "pull-ci-medik8s-node-healthcheck-operator-main-5.0-e2e-system-tests-nhc-pr-aws",
+      type: "presubmit",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      target: "e2e-system-tests-nhc-pr-aws",
+      optional: true,
+      alwaysRun: false,
+      sourceFile: "x",
+    },
+    {
+      name: "periodic-ci-medik8s-node-healthcheck-operator-main-5.0-e2e-system-tests-nhc-upstream-pr-upgrade",
+      type: "periodic",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      target: "e2e-system-tests-nhc-upstream-pr-upgrade",
+      cron: "0 6 * * *",
+      scheduleClass: "daily",
+      sourceFile: "x",
+    },
+    {
+      name: "periodic-ci-medik8s-node-healthcheck-operator-medik8s-5.8-5.0-e2e-system-tests-nhc-daily-aws",
+      type: "periodic",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      target: "e2e-system-tests-nhc-daily-aws",
+      cron: "0 4 * * *",
+      scheduleClass: "daily",
+      branch: "medik8s-5.8",
+      sourceFile: "x",
+    },
+    {
+      name: "periodic-ci-medik8s-node-healthcheck-operator-release-0.11-4.21-e2e-nhc-daily-aws",
+      type: "periodic",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "4.21",
+      target: "e2e-nhc-daily-aws",
+      cron: "0 4 * * *",
+      scheduleClass: "daily",
+      branch: "release-0.11",
+      sourceFile: "x",
+    },
+    {
+      name: "periodic-ci-medik8s-node-healthcheck-operator-medik8s-5.9-5.1-e2e-system-tests-nhc-daily-aws",
+      type: "periodic",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.1",
+      target: "e2e-system-tests-nhc-daily-aws",
+      cron: "0 2 * * *",
+      scheduleClass: "daily",
+      branch: "medik8s-5.9",
+      sourceFile: "x",
+    },
+    {
+      name: "periodic-ci-openshift-rhwa-system-tests-main-5.0-konflux-e2e-nhc-weekly-aws",
+      type: "periodic",
+      org: "openshift",
+      repo: "rhwa-system-tests",
+      component: "rhwa-system-tests",
+      variant: "5.0-konflux",
+      target: "e2e-nhc-weekly-aws",
+      cron: "0 16 * * 5",
+      scheduleClass: "weekly",
+      sourceFile: "x",
+    },
+    {
+      name: "periodic-ci-openshift-rhwa-system-tests-main-5.0-disconnected-e2e-nhc-weekly-aws-disconnected",
+      type: "periodic",
+      org: "openshift",
+      repo: "rhwa-system-tests",
+      component: "rhwa-system-tests",
+      variant: "5.0-disconnected",
+      target: "e2e-nhc-weekly-aws-disconnected",
+      cron: "0 0 * * 3",
+      scheduleClass: "weekly",
+      sourceFile: "x",
+    },
+    {
+      name: "pull-ci-medik8s-node-healthcheck-operator-main-5.0-images",
+      type: "presubmit",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      target: "[images]",
+      optional: true,
+      alwaysRun: true,
+      sourceFile: "x",
+    },
+  ];
+
+  const page = renderE2ECoveragePage(jobs, {
+    branchesByRepo: {
+      "node-healthcheck-operator": {
+        branches: [
+          "main",
+          "medik8s-5.8",
+          "medik8s-5.9",
+          "release-0.10",
+          "release-0.11",
+          "release-0.12",
+        ],
+        kindE2e: ["main", "medik8s-5.8", "medik8s-5.9", "release-0.12"],
+      },
+    },
+  });
+
+  assert.match(page, /^# E2E Coverage$/m);
+  assert.match(page, /## Operator branches/);
+  assert.match(page, /## Lanes/);
+  assert.match(page, /\| connected \| connected \| `C` /);
+  assert.match(page, /\| konflux \| konflux \| `K` /);
+  assert.match(page, /\| disconnected \| konflux-disconnected \| `D` /);
+  assert.match(page, /\| upstream \| upstream-quay \| `U` /);
+  assert.ok(
+    page.includes(
+      "| NHC — Node Health Check | main (kind) | 5.0 | K\\* D\\* | U | C |",
+    ),
+    "main row lists lanes per cadence",
+  );
+  assert.ok(
+    page.includes("| 〃 | medik8s-5.9 (kind) | 5.1 | ❌ | C | ❌ |"),
+    "branch at the newest OCP version has no rhwa lanes yet",
+  );
+  assert.ok(
+    page.includes("| 〃 | medik8s-5.8 (kind) | 5.0 | K\\* D\\* | C | ❌ |"),
+    "rhwa weekly lanes are starred",
+  );
+  assert.ok(
+    page.includes("| 〃 | release-0.12 (kind) | — | ❌ | ❌ | ❌ |"),
+    "newest release branch sorts before release-0.11",
+  );
+  assert.ok(
+    page.includes("| 〃 | release-0.11 (legacy) | 4.21 | ❌ | C | ❌ |"),
+    "legacy branch is marked and lists only the C lane",
+  );
+  assert.ok(
+    page.includes("| 〃 | release-0.10 (legacy) | — | ❌ | ❌ | ❌ |"),
+    "oldest expected release branch is marked as legacy",
+  );
+  assert.match(
+    page,
+    /not intended to cover the two oldest `release-\*` branches per core operator/,
+  );
+  assert.match(page, /e2e on \*\*Kind\*\* via GitHub Actions/);
+
+  assert.match(page, /## Lane matrix by OCP version/);
+  assert.ok(
+    page.includes("| 5.0 | K (NHC) D (NHC) | C (NHC) | C (NHC) | — | NHC |"),
+    "one row per OCP version lists lanes per cadence column",
+  );
+  assert.ok(
+    page.includes("| 4.21 | — | C (NHC) | — | — | NHC |"),
+    "connected-only version shows a single lane in the daily column",
+  );
+  assert.ok(
+    page.includes(
+      "| 5.1 | — | C (NHC) | — | konflux, konflux-disconnected, upstream-quay | NHC |",
+    ),
+    "planned lanes are listed in their own column with updated names",
+  );
+  assert.match(
+    page,
+    /The planned 5\.1 lanes: `konflux`, `konflux-disconnected`, `upstream-quay`/,
+  );
+  assert.match(
+    page,
+    /No Konflux builds are available for OCP 5\.1 and above yet/,
+  );
+
+  assert.match(page, /## ⚠️ Coverage warnings/);
+  assert.match(page, /No e2e PR job runs automatically/);
+  assert.match(
+    page,
+    /Branches without any Prow CI jobs\*\*: NHC `release-0\.12`, NHC `release-0\.10`/,
+  );
+  assert.doesNotMatch(page, /main-5\.0-images/);
 });
 
 /**
