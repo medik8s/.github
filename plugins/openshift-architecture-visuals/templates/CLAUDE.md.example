@@ -1,0 +1,27 @@
+# Architecture documentation
+
+When asked to document, explain, visualize or refresh this project's
+architecture, use the architecture skills:
+
+1. `openshift-arch-modeler` first — extract a source-verified Canonical
+   Architecture Brief and present it for review.
+2. `openshift-flow-animator` for interactive, step-by-step failure and
+   recovery stories.
+3. `openshift-arch-explainer` for the static overview deck, workflow
+   timelines, mechanism guides and scenario matrix.
+
+Put generated pages in `docs/architecture/` and link them from
+`docs/architecture/scenarios.html` or `index.html`.
+
+Rules:
+
+- Every condition, taint, annotation, timer and ownership rule must come from
+  the source code or design document, never from memory.
+- State what each component **never does**, not only what it does.
+- Every HTML page is self-contained: inline CSS, SVG and vanilla JavaScript,
+  no CDN, fonts or network requests.
+- Use the shared `light-dark()` token palette from the explainer skill; support
+  keyboard navigation, reduced motion and both themes.
+- Re-run the modeler against the diff when behavior changes, then update only
+  the affected diagrams and tables.
+- Add a footer naming the source revision and the date the page was verified.

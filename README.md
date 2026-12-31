@@ -11,6 +11,19 @@ Special repository for organization-wide reusable Templates, Workflows, and comm
 - [Community Release Scripts](scripts/)
 - [PR CI Label Workflow](docs/pr-check-label.md)
 - [Wiki CI Status Automation](docs/wiki-ci-status.md)
+- [Claude Code plugin: OpenShift Architecture Visuals](plugins/openshift-architecture-visuals/README.md)
+
+## Claude Code plugin
+
+The [OpenShift Architecture Visuals](plugins/openshift-architecture-visuals/README.md)
+plugin turns operator and KubeVirt source code into source-verified interactive
+and static HTML architecture documentation. Install it from this repository's
+marketplace:
+
+```text
+/plugin marketplace add medik8s/.github
+/plugin install openshift-architecture-visuals@medik8s
+```
 
 ## JavaScript development
 
