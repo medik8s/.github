@@ -14,6 +14,7 @@ const {
   renderWeeklyPage,
   renderCandidatesPage,
   renderAllJobsPage,
+  isBuildJob,
   discoverJobFiles,
   loadAllJobs,
   updateWiki,
@@ -301,6 +302,113 @@ test("updateWiki is idempotent and skips unchanged files", () => {
   } finally {
     fs.rmSync(wikiDir, { recursive: true, force: true });
   }
+});
+
+test("isBuildJob detects prowgen build presubmits only", () => {
+  const buildPresubmit = (/** @type {string} */ name) =>
+    /** @type {import("../scripts/wiki-ci-status.cjs").DiscoveredJob} */ ({
+      name,
+      type: "presubmit",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      sourceFile: "x",
+    });
+
+  assert.ok(
+    isBuildJob(
+      buildPresubmit(
+        "pull-ci-medik8s-node-healthcheck-operator-main-5.0-images",
+      ),
+    ),
+  );
+  assert.ok(
+    isBuildJob(
+      buildPresubmit(
+        "pull-ci-medik8s-node-healthcheck-operator-main-5.0-ci-bundle-my-bundle",
+      ),
+    ),
+  );
+  assert.ok(
+    isBuildJob(
+      buildPresubmit(
+        "pull-ci-medik8s-workload-availability-operator-main-5.0-ci-index",
+      ),
+    ),
+  );
+  assert.ok(
+    !isBuildJob(
+      buildPresubmit(
+        "pull-ci-medik8s-node-healthcheck-operator-main-5.0-e2e-system-tests-nhc-pr-aws",
+      ),
+    ),
+  );
+  assert.ok(
+    !isBuildJob(
+      buildPresubmit("pull-ci-medik8s-must-gather-main-verify-gather-script"),
+    ),
+  );
+  assert.ok(
+    !isBuildJob({
+      name: "periodic-ci-medik8s-node-healthcheck-operator-medik8s-5.8-5.0-e2e-system-tests-nhc-daily-aws",
+      type: "periodic",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      sourceFile: "x",
+    }),
+  );
+});
+
+test("renderAllJobsPage omits build presubmits but keeps test presubmits", () => {
+  /** @type {import('../scripts/wiki-ci-status.cjs').DiscoveredJob[]} */
+  const jobs = [
+    {
+      name: "pull-ci-medik8s-node-healthcheck-operator-main-5.0-images",
+      type: "presubmit",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      target: "[images]",
+      optional: true,
+      alwaysRun: true,
+      sourceFile: "x",
+    },
+    {
+      name: "pull-ci-medik8s-node-healthcheck-operator-main-5.0-ci-bundle-my-bundle",
+      type: "presubmit",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      target: "my-bundle",
+      optional: true,
+      alwaysRun: true,
+      sourceFile: "x",
+    },
+    {
+      name: "pull-ci-medik8s-node-healthcheck-operator-main-5.0-e2e-system-tests-nhc-pr-aws",
+      type: "presubmit",
+      org: "medik8s",
+      repo: "node-healthcheck-operator",
+      component: "node-healthcheck-operator",
+      variant: "5.0",
+      target: "e2e-system-tests-nhc-pr-aws",
+      optional: true,
+      alwaysRun: false,
+      sourceFile: "x",
+    },
+  ];
+
+  const page = renderAllJobsPage(jobs);
+  assert.match(page, /excluding prowgen build jobs/);
+  assert.match(page, /e2e-system-tests-nhc-pr-aws/);
+  assert.doesNotMatch(page, /main-5\.0-images/);
+  assert.doesNotMatch(page, /ci-bundle-my-bundle/);
+  assert.doesNotMatch(page, /main-5\.0-ci-index/);
 });
 
 /**

@@ -38,6 +38,9 @@ const HISTORY_BASE =
 const BADGE_BASE = "https://prow.ci.openshift.org/badge.svg?jobs=";
 const VARIANT_LABEL = "ci-operator.openshift.io/variant";
 
+/** prowgen-generated build presubmits: `*-images`, `*-ci-bundle-*`, `*-ci-index`. */
+const BUILD_JOB_PATTERN = /-images$|-ci-bundle-|-ci-index$/;
+
 /** @type {Record<string, string>} */
 const COMPONENT_TITLES = {
   "fence-agents-remediation": "FAR — Fence Agents Remediation",
@@ -317,6 +320,17 @@ function loadAllJobs(releaseDir) {
   });
 
   return jobs;
+}
+
+/**
+ * Build/image jobs prowgen derives from the `images:`/bundle sections of the
+ * ci-operator configs. They are real Prow jobs, but they are not tests, so
+ * the All-Jobs page omits them.
+ * @param {DiscoveredJob} job
+ * @returns {boolean}
+ */
+function isBuildJob(job) {
+  return job.type === "presubmit" && BUILD_JOB_PATTERN.test(job.name);
 }
 
 /**
@@ -936,6 +950,10 @@ function renderAllJobsPage(jobs) {
   };
 
   for (const job of jobs) {
+    if (isBuildJob(job)) {
+      continue;
+    }
+
     categories[allJobsCategory(job)].push(job);
   }
 
@@ -951,7 +969,7 @@ function renderAllJobsPage(jobs) {
     "<!-- AUTO-GENERATED: Do not edit; overwritten by the wiki-ci-status workflow. -->",
     "# All Jobs",
     "",
-    "Every periodic and presubmit for `openshift/rhwa-system-tests` and `medik8s/*` job folders in `openshift/release`. No badges.",
+    "Every periodic and presubmit for `openshift/rhwa-system-tests` and `medik8s/*` job folders in `openshift/release`, excluding prowgen build jobs (`*-images`, `*-ci-bundle-*`, `*-ci-index`). No badges.",
     "",
     "1. [PRs (general)](#prs-general)",
     "2. [PRs (by operator)](#prs-by-operator)",
@@ -1199,6 +1217,7 @@ module.exports = {
   isWeeklyJob,
   isCandidatesPageJob,
   allJobsCategory,
+  isBuildJob,
   versionFromVariant,
   variantDisplayName,
   jobBucket,
